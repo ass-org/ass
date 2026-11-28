@@ -1,0 +1,10 @@
+/app_metadata/version.h
+/build-lin/
+/build-mac/build/
+/build-steamrt4/
+/build-win/bin/
+/build-win/obj/
+/build-win/.vs/
+/external/
+/downloads/
+/VERSION
