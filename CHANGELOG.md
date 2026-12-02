@@ -2,7 +2,7 @@
 
 ## v0.5.0
 
-First compilable thing, mostly advancd Hello World.
+First compilable thing, mostly advanced Hello World.
 
 ## Real project init
 
@@ -54,7 +54,7 @@ hjfA17C4/vOOqOJKVDE+gP
 ### 2025-12-26 to 2026-04-26
 
 I, ludolpif, wrote by hand a fairly incomplete attempt of a SDL3/ImGui/FLECS based streaming software.
-I occasionnaly have asked AI on the web to show me snippets of code to understand how I can acheive a few subgoals like inter-process VRAM Zero-copy / DMABUF, build systems. 
+I occasionnaly have asked AI on the web to show me snippets of code to understand how I can acheive a few subgoals like inter-process VRAM Zero-copy / DMABUF, build systems.
 It used to be publicly available at https://github.com/ludolpif/llss (and llss-builddep).
 
 ```sh
