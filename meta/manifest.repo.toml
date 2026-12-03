@@ -1,10 +1,8 @@
-# hardcoded:
-# ball_pattern="/v${VERSION}/ass-${PROJECT}-${VERSION}-${PKG_REV}-{OS_PRETTY}-${DEBUG_OR_RELEASE_OR_ANY}-{SOURCES_OR_PORTABLE_OR_INSTALLER}.zip"
-# repo_remotename="ass-${PROJECT}"
-
 [project_defaults]
 ball_base = "https://ass-project.org/pub/dist"
+ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}.zip"
 repo_base = "https://ass-project.org/cgit"
+pkg_rev = "1"
 
 [projects.sdk]
 type = "sdk"
@@ -28,14 +26,23 @@ depends_on = [
 [projects.mod-skel-source]
 type = "mod"
 rev = "v0.5.0"
-depends_on = ["sdk"]
+depends_on = [
+  { name = "sdk", kind = "binary" },
+  { name = "desktop", kind = "runtime" },
+]
 
 [projects.mod-browser-source]
 type = "mod"
 rev = "v0.5.0"
-depends_on = ["sdk"]
+depends_on = [
+  { name = "sdk", kind = "binary" },
+  { name = "desktop", kind = "runtime" },
+]
 
 [projects.mod-projectm]
 type = "mod"
 rev = "v0.5.0"
-depends_on = ["sdk"]
+depends_on = [
+  { name = "sdk", kind = "binary" },
+  { name = "desktop", kind = "runtime" },
+]

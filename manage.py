@@ -1,18 +1,190 @@
 #!/usr/bin/env python3
-# Minimal imports in first place
+# ASS (Advanced Streaming Software) - multi-project multi-os build orchestration
+# This file is part of ASS.
+#
+# ASS is free software: you can redistribute it and/or modify it under the terms of the Affero GNU
+# General Public License as published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# ASS is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+# the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the Affero GNU
+# General Public License for more details.
+#
+# You should have received a copy of the Affero GNU General Public License along with ASS.
+# If not, see <https://www.gnu.org/licenses/>
+#
+# Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
+
+
+import argparse
+import logging
 import os
 import sys
-import logging
+from pathlib import Path
+
 logger = logging.getLogger(__name__)
 
 if sys.version_info < (3, 11):
     logger.error("Python 3.11+ is needed, sorry.")
     sys.exit(1)
 
-import argparse
+ROOT_DIR = Path(__file__).resolve().parent
+WORKSPACE_DIR = ROOT_DIR.parent
 
-def main():
-    logger.warning("This stub does nothing yet.")
+sys.path.insert(0, str(ROOT_DIR / "scripts"))
+from manage_lib.actions import (
+    do_bundle,
+    do_codesign,
+    do_configure,
+    do_doctor,
+    do_install,
+    do_make,
+    do_setup,
+    do_test,
+    do_tree,
+)
+from manage_lib.manifest import load_manifest
+from manage_lib.model import AppContext
+from manage_lib.utils import detect_os
+
+PROFILES = ["contributor", "modder", "core-dev", "ci", "distro"]
+
+
+def _add_common_action_args(subparser: argparse.ArgumentParser, default_project: str = "desktop") -> None:
+    subparser.add_argument(
+        "project",
+        nargs="?",
+        default=default_project,
+        help=f"Target project name from manifest or 'all' (default: {default_project})",
+    )
+    subparser.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default="contributor",
+        help="Execution profile (default: %(default)s)",
+    )
+    subparser.add_argument(
+        "--from-source",
+        action="store_true",
+        help="Ignore prebuilt archives and build all dependencies from source",
+    )
+    subparser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Enable verbose output",
+    )
+
+
+def main() -> None:
+    host=detect_os()
+    prog="./manage.py"
+    if host.sys_platform == "win32":
+        prog="python manage.py"
+
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Orchestrates source-tree setup, native builds, tests, and bundling for ASS.",
+        epilog=f"""
+  Usage:
+    {prog} <action> <project> --profile=<profile> [options]
+
+  Examples:
+    {prog} doctor
+    {prog} setup desktop --profile=contributor
+    {prog} setup mod-skel-source --profile=modder
+    {prog} setup all --profile=core-dev
+    {prog} configure desktop --profile=ci
+    {prog} bundle all --source-only-bundle
+
+  Recognized environment variables:
+    BUILD_TYPE=Debug (default) | RelWithDebInfo
+    MANIFEST_DIR=./something    Read manifest files from this dir instead of ./meta
+    VERBOSE=1                   Enable verbose mode (same as -v)
+""",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", default=False, help="Enable verbose output")
+
+    action_subparsers = parser.add_subparsers(
+        dest="action",
+        required=True,
+        metavar="<action>",
+        help=f"Run '{prog} <action> -h' for action-specific help",
+    )
+
+    p_doctor = action_subparsers.add_parser("doctor", help="Check host system prerequisites")
+    _add_common_action_args(p_doctor, default_project="all")
+    p_doctor.set_defaults(func=do_doctor)
+
+    p_setup = action_subparsers.add_parser("setup", help="Prepare workspace (prebuilts / git clones)")
+    _add_common_action_args(p_setup, default_project="desktop")
+    p_setup.add_argument(
+        "--sync",
+        action="store_true",
+        help="Explicitly checkout and fast-forward pull existing local git repos to manifest rev",
+    )
+    p_setup.set_defaults(func=do_setup)
+
+    p_tree = action_subparsers.add_parser("tree", help="Show workspace file tree (useful in CI logs)")
+    _add_common_action_args(p_tree, default_project="all")
+    p_tree.set_defaults(func=do_tree)
+
+    p_configure = action_subparsers.add_parser("configure", help="Run native configure step")
+    _add_common_action_args(p_configure, default_project="desktop")
+    p_configure.set_defaults(func=do_configure)
+
+    p_make = action_subparsers.add_parser("make", help="Compile and link targets")
+    _add_common_action_args(p_make, default_project="desktop")
+    p_make.add_argument("-j", "--jobs", type=int, help="Number of parallel build jobs")
+    p_make.set_defaults(func=do_make)
+
+    p_test = action_subparsers.add_parser("test", help="Run test suites")
+    _add_common_action_args(p_test, default_project="desktop")
+    p_test.add_argument("--without-gpu", action="store_true", help="Only run tests that do not require a GPU")
+    p_test.set_defaults(func=do_test)
+
+    p_codesign = action_subparsers.add_parser("codesign", help="Sign executables (not for mods)")
+    _add_common_action_args(p_codesign, default_project="desktop")
+    p_codesign.set_defaults(func=do_codesign)
+
+    p_install = action_subparsers.add_parser("install", help="Install artifacts into --install-prefix")
+    _add_common_action_args(p_install, default_project="desktop")
+    p_install.add_argument("--install-prefix", help="Root directory to install into")
+    p_install.set_defaults(func=do_install)
+
+    p_bundle = action_subparsers.add_parser("bundle", help="Produce distributable .zip archive")
+    _add_common_action_args(p_bundle, default_project="desktop")
+    p_bundle.add_argument(
+        "--source-only-bundle",
+        action="store_true",
+        help="Produce a source-only archive",
+    )
+    p_bundle.set_defaults(func=do_bundle)
+
+    options = parser.parse_args()
+
+    if not options.verbose:
+        options.verbose = os.getenv("VERBOSE", "").lower() in {"1", "true"}
+
+    options.build_type = os.getenv("BUILD_TYPE", "Debug")
+    mf = os.getenv("MANIFEST_DIR")
+    options.manifest_dir = Path(mf).resolve() if mf else ROOT_DIR / "meta"
+
+    level = logging.INFO if options.verbose else logging.WARNING
+    logging.basicConfig(format="%(levelname)s %(funcName)s: %(message)s", level=level)
+
+    context = AppContext(
+        options=options,
+        host=host,
+        manifest=load_manifest(options.manifest_dir),
+        workspace_dir=WORKSPACE_DIR,
+        prebuilt_dir=WORKSPACE_DIR / ".prebuilts",
+        artifacts_dir=ROOT_DIR / "artifacts",
+    )
+    options.func(context)
+
 
 if __name__ == "__main__":
     main()
