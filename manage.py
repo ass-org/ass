@@ -116,6 +116,7 @@ def main() -> None:
 
     p_doctor = action_subparsers.add_parser("doctor", help="Check host system prerequisites")
     _add_common_action_args(p_doctor, default_project="all")
+    p_doctor.add_argument("--skip-build-checks", action="store_true", help="Skip checking build system tools in PATH (for non build contexts)")
     p_doctor.set_defaults(func=do_doctor)
 
     p_setup = action_subparsers.add_parser("setup", help="Prepare workspace (prebuilts / git clones)")

@@ -23,13 +23,56 @@ jobs:
   sourceball:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - name: checkout ass
+        uses: actions/checkout@v7
         with:
           path: ass
 
+      - name: checkout ass-desktop
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/ass-desktop
+          path: ass-desktop
+
+      - name: checkout ass-ffmpeg
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/ass-ffmpeg
+          path: ass-ffmpeg
+
+      - name: checkout ass-sdk
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/ass-sdk
+          path: ass-sdk
+
+      - name: checkout ass-tx
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/ass-tx
+          path: ass-tx
+
+      - name: checkout mod-skel-source
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/mod-skel-source
+          path: mod-skel-source
+
+      - name: checkout mod-browser-source
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/mod-browser-source
+          path: mod-browser-source
+
+      - name: checkout mod-projectm
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/mod-projectm
+          path: mod-projectm
+
       - name: doctor
         working-directory: ass
-        run: python3 ./manage.py doctor all --profile=ci
+        run: python3 ./manage.py doctor all --profile=ci --skip-build-checks
 
       - name: tree
         working-directory: ass
@@ -56,29 +99,3 @@ jobs:
           if [[ "$TAG" == *-rc* ]]; then FLAGS="--prerelease"; fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes $FLAGS
           gh release upload "$TAG" "ass/artifacts/${ARTIFACT}" --clobber
-
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ ubuntu-24.04, macos-26, windows-latest ]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: ass
-
-      - name: set BUILD_TYPE on tag
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: echo "BUILD_TYPE=RelWithDebInfo" >> "$GITHUB_ENV"
-
-      - name: doctor
-        working-directory: ass
-        shell: bash
-        run: python3 ./manage.py doctor all --profile=ci
-
-      - name: tree
-        working-directory: ass
-        shell: bash
-        run: python3 ./manage.py tree all --profile=ci

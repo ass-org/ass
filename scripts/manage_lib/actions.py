@@ -119,12 +119,13 @@ def do_doctor(context: AppContext) -> None:
     )
 
     reqlist = ["python3", "git"]
-    if context.host.sys_platform == "win32":
-        reqlist += ["dxc", "msbuild", "robocopy"]
-    elif context.host.sys_platform in ("linux", "steamrt"):
-        reqlist += ["meson", "gcc", "g++"]
-    elif context.host.sys_platform == "darwin":
-        reqlist += ["xcodebuild"]
+    if not context.options.skip_build_checks:
+        if context.host.sys_platform == "win32":
+            reqlist += ["dxc", "msbuild", "robocopy"]
+        elif context.host.sys_platform in ("linux", "steamrt"):
+            reqlist += ["meson", "gcc", "g++"]
+        elif context.host.sys_platform == "darwin":
+            reqlist += ["xcodebuild"]
 
     missing = 0
     for req in reqlist:
