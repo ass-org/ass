@@ -32,6 +32,10 @@ jobs:
         working-directory: ass
         run: python3 ./manage.py doctor all --profile=ci --skip-build-checks
 
+      - name: setup
+        working-directory: ass
+        run: python3 ./manage.py tree all --profile=ci --from-source
+
       - name: tree
         working-directory: ass
         run: python3 ./manage.py tree all --profile=ci
