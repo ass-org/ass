@@ -31,18 +31,18 @@ depends_on = [
   { name = "desktop", kind = "runtime" },
 ]
 
-[projects.mod-browser-source]
-type = "mod"
-rev = "v0.5.0"
-depends_on = [
-  { name = "sdk", kind = "binary" },
-  { name = "desktop", kind = "runtime" },
-]
-
-[projects.mod-projectm]
-type = "mod"
-rev = "v0.5.0"
-depends_on = [
-  { name = "sdk", kind = "binary" },
-  { name = "desktop", kind = "runtime" },
-]
+#[projects.mod-browser-source]
+#type = "mod"
+#rev = "v0.5.0"
+#depends_on = [
+#  { name = "sdk", kind = "binary" },
+#  { name = "desktop", kind = "runtime" },
+#]
+#
+#[projects.mod-projectm]
+#type = "mod"
+#rev = "v0.5.0"
+#depends_on = [
+#  { name = "sdk", kind = "binary" },
+#  { name = "desktop", kind = "runtime" },
+#]
