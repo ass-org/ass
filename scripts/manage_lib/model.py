@@ -41,12 +41,14 @@ class ProjectConfig:
     name: str
     type: str  # e.g., "sdk", "app", "companion", "mod"
     rev: str
+    distributable: bool = True
     depends_on: list[Dependency] = field(default_factory=list)
 
 
 @dataclass
 class Manifest:
     projects: dict[str, ProjectConfig]
+    ignore_dirs: set[str] = field(default_factory=lambda: {".git", "__pycache__"})
 
     def resolve_order(self, project_name: str, *, build_only: bool = True) -> list[ProjectConfig]:
         """
@@ -96,10 +98,17 @@ class OSInfo:
 
 
 @dataclass
+class WorkspacePaths:
+    workspace_dir: Path
+    prebuilts_dir: Path
+    installs_dir: Path
+    artifacts_dir: Path
+    assets_dir: Path
+
+
+@dataclass
 class AppContext:
     options: argparse.Namespace
     manifest: Manifest
     host: OSInfo
-    workspace_dir: Path
-    prebuilt_dir: Path
-    artifacts_dir: Path
+    paths: WorkspacePaths

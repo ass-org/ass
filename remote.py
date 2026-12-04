@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+# ASS (Advanced Streaming Software) - Local multi-OS SSH build/test orchestrator
+# This file is part of ASS.
+#
+# ASS is free software: you can redistribute it and/or modify it under the terms of the Affero GNU
+# General Public License as published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# ASS is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+# the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the Affero GNU
+# General Public License for more details.
+#
+# You should have received a copy of the Affero GNU General Public License along with ASS.
+# If not, see <https://www.gnu.org/licenses/>
+#
+# Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
+
+import argparse
+import concurrent.futures
+import logging
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+if sys.version_info < (3, 11):
+    print("Python 3.11+ is needed, sorry.", file=sys.stderr)
+    sys.exit(1)
+
+ROOT_DIR = Path(__file__).resolve().parent
+WORKSPACE_DIR = ROOT_DIR.parent
+DEFAULT_CONFIG = ROOT_DIR / "meta" / "remote.toml"
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RemoteHost:
+    name: str
+    ssh: str
+    os_name: str
+    workspace: str
+    python: str = "python3"
+    shell: str = "bash"
+    has_gpu: bool = False
+    env: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class RemoteConfig:
+    sync_excludes: list[str]
+    default_profile: str
+    default_build_type: str
+    hosts: dict[str, RemoteHost]
+
+
+def load_remote_config(path: Path) -> RemoteConfig:
+    if not path.is_file():
+        example = ROOT_DIR / "meta" / "remote.example.toml"
+        raise FileNotFoundError(
+            f"Remote config not found: {path}\n"
+            f"Copy the example first:\n  cp {example} {DEFAULT_CONFIG}"
+        )
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+
+    defaults = data.get("defaults", {})
+    hosts: dict[str, RemoteHost] = {}
+    for name, cfg in data.get("hosts", {}).items():
+        hosts[name] = RemoteHost(
+            name=name,
+            ssh=cfg["ssh"],
+            os_name=cfg.get("os", "linux"),
+            workspace=cfg["workspace"],
+            python=cfg.get("python", "python3"),
+            shell=cfg.get("shell", "bash"),
+            has_gpu=bool(cfg.get("has_gpu", False)),
+            env={str(k): str(v) for k, v in cfg.get("env", {}).items()},
+        )
+    return RemoteConfig(
+        sync_excludes=list(defaults.get("sync_excludes", [".git", "__pycache__"])),
+        default_profile=str(defaults.get("default_profile", "core-dev")),
+        default_build_type=str(defaults.get("default_build_type", "Debug")),
+        hosts=hosts,
+    )
+
+
+def _resolve_hosts(cfg: RemoteConfig, target: str) -> list[RemoteHost]:
+    if target == "all":
+        return list(cfg.hosts.values())
+    if target not in cfg.hosts:
+        avail = ", ".join(cfg.hosts.keys()) or "(none)"
+        raise KeyError(f"Unknown host '{target}'. Configured hosts: {avail}")
+    return [cfg.hosts[target]]
+
+
+def _env_prefix(host: RemoteHost, extra_env: dict[str, str] | None = None) -> str:
+    merged = dict(host.env)
+    if extra_env:
+        merged.update(extra_env)
+    if not merged:
+        return ""
+    return " ".join(f"{k}={shlex.quote(v)}" for k, v in merged.items()) + " "
+
+
+def _ssh_run(host: RemoteHost, remote_cmd: str, *, check: bool = True) -> int:
+    full_cmd = f"{_env_prefix(host)}{remote_cmd}"
+    logger.info(f"[{host.name}] $ {full_cmd}")
+    if host.os_name == "win32":
+        bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
+        cmd = ["ssh", host.ssh, f"{bash_exe} -s"]
+        script = f"export PATH=/usr/bin:$PATH\n{full_cmd}\n"
+        res = subprocess.run(cmd, input=script, text=True, check=check)
+    else:
+        cmd = ["ssh", host.ssh, full_cmd]
+        res = subprocess.run(cmd, check=check)
+    return res.returncode
+
+
+def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
+    """
+    Strictly ONE-WAY sync from local WORKSPACE_DIR to host.workspace:
+    - Linux/macOS: rsync -az --delete
+    - Windows (win32): clean remote source dirs then stream tar.gz over SSH
+    """
+    if host.os_name == "win32":
+        _ssh_run(
+            host,
+            f"mkdir -p {shlex.quote(host.workspace)} && "
+            f"/usr/bin/find {shlex.quote(host.workspace)} -mindepth 1 -maxdepth 1 "
+            f"! -name 'build-win' ! -name 'installs' ! -name 'artifacts' ! -name 'prebuilts' -exec rm -rf {{}} +",
+        )
+        tar_cmd = ["tar", "-czf", "-"]
+        for excl in cfg.sync_excludes:
+            tar_cmd += ["--exclude", excl]
+        tar_cmd += ["-C", str(WORKSPACE_DIR), "."]
+        bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
+        extract_cmd = f'{bash_exe} -c "tar -xzf - -C {host.workspace}"'
+        logger.info(f"[{host.name}] $ {shlex.join(tar_cmd)} | ssh {host.ssh} {extract_cmd}")
+        p1 = subprocess.Popen(tar_cmd, stdout=subprocess.PIPE)
+        p2 = subprocess.Popen(["ssh", host.ssh, extract_cmd], stdin=p1.stdout)
+        if p1.stdout:
+            p1.stdout.close()
+        rc2 = p2.wait()
+        rc1 = p1.wait()
+        if rc1 != 0 or rc2 != 0:
+            raise RuntimeError(f"tar-over-ssh sync failed (tar={rc1}, ssh={rc2})")
+        return
+
+    _ssh_run(host, f"mkdir -p {shlex.quote(host.workspace)}")
+    if not shutil.which("rsync"):
+        raise RuntimeError("rsync is required in PATH for one-way remote sync.")
+
+    cmd = ["rsync", "-az", "--delete"]
+    for excl in cfg.sync_excludes:
+        cmd += ["--exclude", excl]
+    if logger.isEnabledFor(logging.INFO):
+        cmd.append("--itemize-changes")
+    cmd += [f"{WORKSPACE_DIR}/", f"{host.ssh}:{host.workspace}/"]
+    logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
+    subprocess.run(cmd, check=True)
+
+
+def run_manage(
+    host: RemoteHost,
+    action: str,
+    project: str,
+    profile: str,
+    build_type: str,
+    extra_args: list[str],
+) -> None:
+    manage_args = [host.python, "./manage.py", action, project, f"--profile={profile}", *extra_args]
+    if action == "test" and not host.has_gpu and "--without-gpu" not in extra_args:
+        manage_args.append("--without-gpu")
+    remote_cmd = (
+        f"cd {shlex.quote(host.workspace)}/ass && "
+        f"BUILD_TYPE={shlex.quote(build_type)} "
+        f"{shlex.join(manage_args)}"
+    )
+    _ssh_run(host, remote_cmd)
+
+
+def fetch_artifacts(host: RemoteHost) -> None:
+    local_artifacts = WORKSPACE_DIR / "artifacts"
+    local_artifacts.mkdir(parents=True, exist_ok=True)
+    cmd = ["rsync", "-az", f"{host.ssh}:{host.workspace}/artifacts/", f"{local_artifacts}/"]
+    logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
+    subprocess.run(cmd, check=True)
+
+
+def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, profile: str, build_type: str) -> None:
+    if host.os_name != "linux":
+        raise RuntimeError(f"valgrind is only supported on Linux hosts (got {host.name} os={host.os_name})")
+    sync_workspace(cfg, host)
+    run_manage(host, "configure", project, profile, build_type, [])
+    run_manage(host, "make", project, profile, build_type, [])
+    dirname = "ass" if project == "ass" else f"ass-{project}"
+    bdir = f"{host.workspace}/{dirname}/build-lin/{build_type}"
+    _ssh_run(host, f"meson test -C {shlex.quote(bdir)} --wrap=valgrind -v")
+
+
+def run_functional_tests(
+    cfg: RemoteConfig,
+    host: RemoteHost,
+    extra_args: list[str],
+    fetch: bool,
+) -> None:
+    sync_workspace(cfg, host)
+    remote_out = f"/tmp/ass_functional_{host.name}"
+    cmd_parts = [
+        host.python,
+        "tests/functional/run_functional_tests.py",
+        "--out-dir",
+        remote_out,
+        *extra_args,
+    ]
+    rc = _ssh_run(
+        host,
+        f"cd {shlex.quote(host.workspace)}/ass-desktop && {shlex.join(cmd_parts)}",
+        check=False,
+    )
+    if fetch:
+        local_dst = WORKSPACE_DIR / "artifacts" / f"functional-{host.name}"
+        local_dst.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["rsync", "-az", "--delete", f"{host.ssh}:{remote_out}/", f"{local_dst}/"],
+            check=False,
+        )
+        logger.info(f"[{host.name}] Fetched functional test report -> {local_dst}")
+    if rc != 0:
+        raise RuntimeError(f"Functional tests failed on {host.name} (exit={rc})")
+
+
+def _execute_across_hosts(
+    hosts: list[RemoteHost],
+    fn: Callable[[RemoteHost], None],
+    parallel: bool,
+) -> None:
+    results: list[tuple[str, str, bool, float, str]] = []
+
+    def _run_one(h: RemoteHost) -> tuple[str, str, bool, float, str]:
+        t0 = time.monotonic()
+        try:
+            fn(h)
+            return (h.name, h.os_name, True, time.monotonic() - t0, "")
+        except Exception as exc:
+            return (h.name, h.os_name, False, time.monotonic() - t0, str(exc))
+
+    if parallel and len(hosts) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(hosts)) as pool:
+            futs = [pool.submit(_run_one, h) for h in hosts]
+            for fut in concurrent.futures.as_completed(futs):
+                results.append(fut.result())
+    else:
+        for h in hosts:
+            results.append(_run_one(h))
+
+    if len(hosts) > 1:
+        print("\n=== Remote Execution Summary ===")
+        for name, os_name, ok, dt, err in sorted(results, key=lambda r: r[0]):
+            status = "PASS" if ok else "FAIL"
+            line = f"  [{status}] {name:14s} ({os_name:6s})  {dt:5.1f}s"
+            if err:
+                line += f"  -> {err}"
+            print(line)
+
+    if any(not r[2] for r in results):
+        sys.exit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="./remote.py",
+        description="One-way sync & remote multi-OS build/test orchestration over SSH.",
+    )
+    parser.add_argument("--config", type=Path, default=None, help="Path to remote.toml (default: meta/remote.toml)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging")
+    parser.add_argument("--parallel", action="store_true", help="Run multi-host ('all') commands in parallel")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("list", help="List configured remote hosts")
+
+    p_sync = sub.add_parser("sync", help="One-way sync local workspace (with --delete) to host(s)")
+    p_sync.add_argument("host", help="Host name from remote.toml or 'all'")
+
+    p_run = sub.add_parser("run", help="Sync and run a manage.py action on host(s)")
+    p_run.add_argument("host", help="Host name from remote.toml or 'all'")
+    p_run.add_argument("action", help="manage.py action (doctor, configure, make, test, install, bundle, clean)")
+    p_run.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
+    p_run.add_argument("--no-sync", action="store_true", help="Skip rsync before running")
+    p_run.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_run.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
+    p_run.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to manage.py")
+
+    p_verify = sub.add_parser("verify", help="Sync and run configure -> make -> test -> install -> bundle on host(s)")
+    p_verify.add_argument("host", help="Host name from remote.toml or 'all'")
+    p_verify.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
+    p_verify.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_verify.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
+    p_verify.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
+
+    p_clean = sub.add_parser("clean-build", help="Wipe remote build/install dirs then run full verify")
+    p_clean.add_argument("host", help="Host name from remote.toml or 'all'")
+    p_clean.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
+    p_clean.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_clean.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
+    p_clean.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
+
+    p_vg = sub.add_parser("valgrind", help="Run unit tests under Valgrind/Memcheck on a Linux host")
+    p_vg.add_argument("host", help="Linux host name from remote.toml")
+    p_vg.add_argument("project", nargs="?", default="desktop", help="Project name (default: desktop)")
+    p_vg.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_vg.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
+
+    p_ft = sub.add_parser("functional-test", help="Run real-GPU functional test suite on a host and fetch report")
+    p_ft.add_argument("host", help="Host name from remote.toml")
+    p_ft.add_argument("--no-fetch", action="store_true", help="Do not fetch report/screenshots back locally")
+    p_ft.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to run_functional_tests.py")
+
+    p_fetch = sub.add_parser("fetch-artifacts", help="Fetch remote artifacts/ into local workspace artifacts/")
+    p_fetch.add_argument("host", help="Host name from remote.toml or 'all'")
+
+    p_cmd = sub.add_parser("cmd", help="Run an arbitrary shell command on a host (with its configured env)")
+    p_cmd.add_argument("host", help="Host name from remote.toml")
+    p_cmd.add_argument("remote_args", nargs=argparse.REMAINDER, help="Command to execute on remote host")
+
+    args = parser.parse_args()
+    logging.basicConfig(
+        format="%(levelname)s %(funcName)s: %(message)s",
+        level=logging.INFO if args.verbose else logging.WARNING,
+    )
+
+    cfg_path = args.config or Path(os.getenv("REMOTE_CONFIG", str(DEFAULT_CONFIG)))
+    cfg = load_remote_config(cfg_path)
+
+    if args.command == "list":
+        for h in cfg.hosts.values():
+            gpu = "gpu" if h.has_gpu else "no-gpu"
+            print(f"{h.name:14s}  os={h.os_name:8s}  ssh={h.ssh:14s}  {gpu:6s}  ws={h.workspace}")
+        return
+
+    if args.command == "sync":
+        _execute_across_hosts(_resolve_hosts(cfg, args.host), lambda h: sync_workspace(cfg, h), args.parallel)
+        return
+
+    if args.command == "run":
+        profile = args.profile or cfg.default_profile
+        btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
+        extra = [a for a in args.extra if a != "--"]
+
+        def _do_run(h: RemoteHost) -> None:
+            if not args.no_sync:
+                sync_workspace(cfg, h)
+            run_manage(h, args.action, args.project, profile, btype, extra)
+
+        _execute_across_hosts(_resolve_hosts(cfg, args.host), _do_run, args.parallel)
+        return
+
+    if args.command in ("verify", "clean-build"):
+        profile = args.profile or cfg.default_profile
+        btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
+        is_clean = args.command == "clean-build"
+
+        def _do_verify(h: RemoteHost) -> None:
+            sync_workspace(cfg, h)
+            if is_clean:
+                run_manage(h, "clean", args.project, profile, btype, [])
+                _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/installs {shlex.quote(h.workspace)}/artifacts")
+            for act in ("configure", "make", "test", "install", "bundle"):
+                run_manage(h, act, args.project, profile, btype, [])
+            if args.fetch:
+                fetch_artifacts(h)
+
+        _execute_across_hosts(_resolve_hosts(cfg, args.host), _do_verify, args.parallel)
+        return
+
+    if args.command == "valgrind":
+        profile = args.profile or cfg.default_profile
+        btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
+        host = _resolve_hosts(cfg, args.host)[0]
+        run_valgrind(cfg, host, args.project, profile, btype)
+        return
+
+    if args.command == "functional-test":
+        host = _resolve_hosts(cfg, args.host)[0]
+        extra = [a for a in args.extra if a != "--"]
+        run_functional_tests(cfg, host, extra, fetch=not args.no_fetch)
+        return
+
+    if args.command == "fetch-artifacts":
+        _execute_across_hosts(_resolve_hosts(cfg, args.host), fetch_artifacts, args.parallel)
+        return
+
+    if args.command == "cmd":
+        host = _resolve_hosts(cfg, args.host)[0]
+        rargs = [a for a in args.remote_args if a != "--"]
+        if not rargs:
+            parser.error("Provide a command after host, e.g. ./remote.py cmd ass-d13 -- uname -a")
+        _ssh_run(host, f"cd {shlex.quote(host.workspace)} && {shlex.join(rargs)}")
+        return
+
+
+if __name__ == "__main__":
+    main()

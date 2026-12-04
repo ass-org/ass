@@ -1,4 +1,5 @@
 /meta/manifest.local.toml
+/meta/remote.toml
 /meta/version.h
 __pycache__
 *.swp

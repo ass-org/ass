@@ -34,7 +34,7 @@ jobs:
 
       - name: setup
         working-directory: ass
-        run: python3 ./manage.py tree all --profile=ci --from-source
+        run: python3 ./manage.py setup all --profile=ci --from-source
 
       - name: tree
         working-directory: ass
@@ -60,4 +60,4 @@ jobs:
           FLAGS=""
           if [[ "$TAG" == *-rc* ]]; then FLAGS="--prerelease"; fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes $FLAGS
-          gh release upload "$TAG" "ass/artifacts/${ARTIFACT}" --clobber
+          gh release upload "$TAG" "artifacts/${ARTIFACT}" --clobber

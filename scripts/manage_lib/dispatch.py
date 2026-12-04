@@ -1,0 +1,97 @@
+# ASS (Advanced Streaming Software) - hook loading & project dispatch helpers
+# This file is part of ASS.
+#
+# ASS is free software: you can redistribute it and/or modify it under the terms of the Affero GNU
+# General Public License as published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# ASS is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+# the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the Affero GNU
+# General Public License for more details.
+#
+# You should have received a copy of the Affero GNU General Public License along with ASS.
+# If not, see <https://www.gnu.org/licenses/>
+#
+# Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
+
+import importlib.util
+import logging
+from pathlib import Path
+from typing import Callable, Optional
+
+from .model import AppContext, ProjectConfig
+from .utils import get_project_dirname
+
+logger = logging.getLogger(__name__)
+
+
+def load_project_hook(project_dir: Path, project_name: str, action_name: str) -> Optional[Callable]:
+    func_name = f"do_{action_name}"
+    hook_file = project_dir / "scripts" / "manage_hooks.py"
+    if hook_file.is_file():
+        module_name = f"ass_hook_{project_name.replace('-', '_')}"
+        spec = importlib.util.spec_from_file_location(module_name, hook_file)
+        if spec and spec.loader:
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return getattr(module, func_name, None)
+    return None
+
+
+def should_use_prebuilt(context: AppContext, proj: ProjectConfig) -> bool:
+    """
+    Decide whether a missing dependency should be fetched as a prebuilt archive
+    instead of cloned from git.
+    """
+    if context.options.from_source:
+        return False
+    if context.options.profile in ("core-dev", "distro"):
+        return False
+    # Never use a prebuilt for the target project itself (unless target is "all")
+    if context.options.project == proj.name:
+        return False
+    return True
+
+
+def dispatch_to_projects(
+    context: AppContext,
+    action_name: str,
+    *,
+    build_only: bool = True,
+    allow_missing_dirs: bool = False,
+) -> bool:
+    """
+    Run do_<action> on dependency-ordered projects.
+    Returns True if at least one project hook was executed.
+    """
+    target = context.options.project
+    ordered_projects = context.manifest.resolve_order(target, build_only=build_only)
+    ran_any = False
+
+    for proj in ordered_projects:
+        dirname = get_project_dirname(proj.name)
+        proj_dir = context.paths.workspace_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+
+        if not proj_dir.is_dir():
+            if prebuilt_proj_dir.is_dir():
+                logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir}, skipping {action_name}.")
+                continue
+            if allow_missing_dirs:
+                logger.info(f"[{proj.name}] Not found on disk ({proj_dir}), skipping {action_name}.")
+                continue
+            raise FileNotFoundError(
+                f"[{proj.name}] Not found at {proj_dir} (and no prebuilt at {prebuilt_proj_dir}). "
+                f"Did you run 'manage.py setup {target} --profile={context.options.profile}' first?"
+            )
+
+        hook_fn = load_project_hook(proj_dir, proj.name, action_name)
+        if hook_fn is None:
+            logger.info(f"[{proj.name}] No do_{action_name} hook in {proj_dir}/scripts/manage_hooks.py (no-op).")
+            continue
+
+        logger.info(f"[{proj.name}] Running do_{action_name}...")
+        hook_fn(context, proj, proj_dir)
+        ran_any = True
+
+    return ran_any

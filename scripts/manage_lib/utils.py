@@ -22,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.error
 import urllib.request
@@ -132,23 +133,6 @@ def format_ball_filename(
     return Path(rel).name
 
 
-def format_ball_url(
-    proj: ProjectConfig,
-    os_pretty: str,
-    build_type: str,
-    kind: str,
-) -> str:
-    rel = proj.ball_pattern.format(
-        rev=proj.rev,
-        project=proj.name,
-        pkg_rev=proj.pkg_rev,
-        os_pretty=os_pretty,
-        build_type=build_type,
-        kind=kind,
-    )
-    return f"{proj.ball_base.rstrip('/')}/{rel.lstrip('/')}"
-
-
 def try_download_and_extract_zip(url: str, dest_dir: Path) -> bool:
     """
     Download a prebuilt .zip archive and extract it into dest_dir.
@@ -183,10 +167,10 @@ def try_download_and_extract_zip(url: str, dest_dir: Path) -> bool:
         tmp_path.unlink(missing_ok=True)
 
 
-def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | None = {}) -> None:
+def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | None = None) -> None:
     """Create a portable .zip archive from one directory."""
     if ignore_dirs is None:
-        ignore_dirs = {".git", "__pycache__", "build", "artifacts", ".prebuilts"}
+        ignore_dirs = set()
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for root, dirs, files in os.walk(src_dir):
@@ -195,6 +179,78 @@ def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | Non
                 fpath = Path(root) / fname
                 arcname = Path(src_dir.name) / fpath.relative_to(src_dir)
                 zf.write(fpath, arcname)
+
+
+def create_tar_xz_archive(src_dir: Path, out_tar_xz: Path, ignore_dirs: set[str] | None = None) -> None:
+    """Create a .tar.xz archive from one directory (ideal for Debian/Linux sourceballs)."""
+    if ignore_dirs is None:
+        ignore_dirs = set()
+    out_tar_xz.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(out_tar_xz, "w:xz") as tf:
+        for root, dirs, files in os.walk(src_dir):
+            dirs[:] = sorted(d for d in dirs if d not in ignore_dirs)
+            for fname in sorted(files):
+                fpath = Path(root) / fname
+                arcname = (Path(src_dir.name) / fpath.relative_to(src_dir)).as_posix()
+                tf.add(fpath, arcname=arcname, recursive=False)
+
+
+def ensure_artifact_destination(target_path: Path, profile: str) -> None:
+    """
+    Guard against overwriting an existing artifact directory or archive.
+    - In CI profile or non-interactive terminals: fail immediately without prompting.
+    - In interactive mode: ask user to [d]elete or [c]ancel (default: cancel).
+    """
+    if not target_path.exists():
+        return
+
+    if profile == "ci" or not sys.stdin.isatty():
+        logger.error(f"Artifact already exists: {target_path} (refusing to overwrite in non-interactive/CI mode)")
+        sys.exit(1)
+
+    try:
+        answer = input(f"Artifact '{target_path}' already exists. [d]elete / [c]ancel? [c]: ").strip().lower()
+    except EOFError:
+        answer = "c"
+
+    if answer in ("d", "delete", "s", "supprimer"):
+        if target_path.is_dir():
+            shutil.rmtree(target_path)
+        else:
+            target_path.unlink()
+        logger.info(f"Removed existing artifact: {target_path}")
+    else:
+        logger.error(f"Cancelled by user: existing artifact left untouched ({target_path})")
+        sys.exit(1)
+
+
+def resolve_install_root(
+    default_installs_dir: Path,
+    cli_install_prefix: str | None = None,
+) -> Path:
+    """
+    Resolve the installation root honoring standard packaging conventions:
+    1. --install-prefix CLI argument (if provided)
+    2. PREFIX environment variable (if set)
+    3. default_installs_dir (<workspace>/installs)
+    If DESTDIR is set in the environment (standard Debian/GNU packaging),
+    it is prepended to the resolved prefix.
+    """
+    env_prefix = os.getenv("PREFIX", "").strip()
+    env_destdir = os.getenv("DESTDIR", "").strip()
+
+    if cli_install_prefix:
+        base = Path(cli_install_prefix)
+    elif env_prefix:
+        base = Path(env_prefix)
+    else:
+        base = default_installs_dir
+
+    if env_destdir:
+        rel_base = str(base).lstrip("/\\")
+        return Path(env_destdir) / rel_base
+
+    return base.resolve()
 
 def copy_dirs_with_excludes(
     src_dirs: Iterable[str | Path],

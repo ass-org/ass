@@ -1,0 +1,50 @@
+# ASS (Advanced Streaming Software) - Local multi-OS SSH build/test farm (EXAMPLE)
+#
+# Copy this file to `meta/remote.toml` (git-ignored) and adapt hostnames,
+# paths, and graphical session environment variables to your local setup:
+#
+#   cp meta/remote.example.toml meta/remote.toml
+#
+# `ass/remote.py` reads `meta/remote.toml` by default (or --config <path>).
+# Sync is strictly ONE-WAY (local workspace -> remote machine, with --delete):
+# uncommitted local edits and file deletions are replicated to target machines.
+#
+# Replace all YOURUSER with a real value. Password auth is not implemented nor supported.
+# For ssh, you can specify "user@machine.domain.tld" and you should use ssh agent and remote authorized_keys
+
+[defaults]
+# Extra paths excluded during one-way sync (in addition to manifest ignore_dirs)
+sync_excludes = [".git", "__pycache__", "build-lin", "build-mac", "build-win", "artifacts", "installs", "prebuilts"]
+default_profile = "core-dev"
+default_build_type = "Debug"
+
+[hosts.ass-d13]
+ssh = "ass-d13"
+os = "linux"
+workspace = "/home/YOURUSER/ass-remote-ws"
+python = "python3"
+has_gpu = true
+# Graphical Wayland + DBus session for real-GPU functional tests & screenshots
+[hosts.ass-d13.env]
+WAYLAND_DISPLAY = "wayland-0"
+XDG_RUNTIME_DIR = "/run/user/1001"
+DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/1001/bus"
+
+[hosts.ass-macos26]
+ssh = "ass-macos26"
+os = "darwin"
+workspace = "/Users/YOURUSER/ass-remote-ws"
+python = "python3"
+has_gpu = false
+[hosts.ass-macos26.env]
+PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+[hosts.ass-w10]
+ssh = "ass-w10"
+os = "win32"
+workspace = "/c/Users/YOURUSER/ass-remote-ws"
+python = "python"
+shell = "bash" # Git Bash / MSYS2 bash over OpenSSH (zero PowerShell)
+has_gpu = false
+[hosts.ass-w10.env]
+MSYS2_ARG_CONV_EXCL = "*"

@@ -15,7 +15,6 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
-
 import argparse
 import logging
 import os
@@ -34,6 +33,7 @@ WORKSPACE_DIR = ROOT_DIR.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 from manage_lib.actions import (
     do_bundle,
+    do_clean,
     do_codesign,
     do_configure,
     do_doctor,
@@ -42,9 +42,10 @@ from manage_lib.actions import (
     do_setup,
     do_test,
     do_tree,
+    do_version,
 )
 from manage_lib.manifest import load_manifest
-from manage_lib.model import AppContext
+from manage_lib.model import AppContext, WorkspacePaths
 from manage_lib.utils import detect_os
 
 PROFILES = ["contributor", "modder", "core-dev", "ci", "distro"]
@@ -132,6 +133,14 @@ def main() -> None:
     _add_common_action_args(p_tree, default_project="all")
     p_tree.set_defaults(func=do_tree)
 
+    p_version = action_subparsers.add_parser("version", help="Generate VERSION and meta/version.h for target project(s)")
+    _add_common_action_args(p_version, default_project="desktop")
+    p_version.set_defaults(func=do_version)
+
+    p_clean = action_subparsers.add_parser("clean", help="Remove build directories for target project(s)")
+    _add_common_action_args(p_clean, default_project="desktop")
+    p_clean.set_defaults(func=do_clean)
+
     p_configure = action_subparsers.add_parser("configure", help="Run native configure step")
     _add_common_action_args(p_configure, default_project="desktop")
     p_configure.set_defaults(func=do_configure)
@@ -155,10 +164,15 @@ def main() -> None:
     p_install.add_argument("--install-prefix", help="Root directory to install into")
     p_install.set_defaults(func=do_install)
 
-    p_bundle = action_subparsers.add_parser("bundle", help="Produce distributable .zip archive")
+    p_bundle = action_subparsers.add_parser("bundle", help="Produce distributable archive or directory")
     _add_common_action_args(p_bundle, default_project="desktop")
     p_bundle.add_argument("--source-only-bundle", action="store_true", help="Produce a source-only archive")
-    p_bundle.add_argument("--no-zip", action="store_true", help="Don't compress, useful when CI insist to do it")
+    p_bundle.add_argument(
+        "--format",
+        choices=["zip", "tar.xz", "dir"],
+        default=None,
+        help="Output format: zip, tar.xz, or uncompressed dir (default: tar.xz for source-only, zip otherwise)",
+    )
     p_bundle.set_defaults(func=do_bundle)
 
     options = parser.parse_args()
@@ -177,9 +191,13 @@ def main() -> None:
         options=options,
         host=host,
         manifest=load_manifest(options.manifest_dir),
-        workspace_dir=WORKSPACE_DIR,
-        prebuilt_dir=WORKSPACE_DIR / ".prebuilts",
-        artifacts_dir=WORKSPACE_DIR / "artifacts",
+        paths=WorkspacePaths(
+            workspace_dir=WORKSPACE_DIR,
+            prebuilts_dir=WORKSPACE_DIR / "prebuilts",
+            installs_dir=WORKSPACE_DIR / "installs",
+            artifacts_dir=WORKSPACE_DIR / "artifacts",
+            assets_dir=WORKSPACE_DIR / "assets",
+        ),
     )
     options.func(context)
 

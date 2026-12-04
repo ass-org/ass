@@ -3,6 +3,11 @@ ball_base = "https://ass-project.org/pub/dist"
 ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}"
 repo_base = "https://ass-project.org/cgit"
 pkg_rev = "1"
+ignore_dirs = [".git", "__pycache__", "build-lin", "build-mac", "build-win", "artifacts", "prebuilts", "installs"]
+
+[projects.assets]
+type = "assets"
+rev = "v0.5.0"
 
 [projects.sdk]
 type = "sdk"
@@ -14,6 +19,7 @@ rev = "v0.5.0"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "tx", kind = "binary" },
+  { name = "assets", kind = "binary" },
 ]
 
 [projects.tx]
@@ -26,6 +32,7 @@ depends_on = [
 [projects.mod-skel-source]
 type = "mod"
 rev = "v0.5.0"
+distributable = false
 depends_on = [
   { name = "sdk", kind = "binary" },
   { name = "desktop", kind = "runtime" },

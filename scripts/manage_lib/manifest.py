@@ -74,6 +74,7 @@ def load_manifest(manifest_dir: Path) -> Manifest:
     default_ball_base = defaults.get("ball_base", "")
     default_repo_base = defaults.get("repo_base", "")
     default_pkg_rev = str(defaults.get("pkg_rev", "1"))
+    default_ignore_dirs = set(defaults.get("ignore_dirs", [".git", "__pycache__"]))
 
     projects = {
         name: ProjectConfig(
@@ -84,9 +85,10 @@ def load_manifest(manifest_dir: Path) -> Manifest:
             name=name,
             type=cfg.get("type", ""),
             rev=cfg.get("rev", "main"),
+            distributable=bool(cfg.get("distributable", True)),
             depends_on=_parse_dependencies(cfg.get("depends_on", [])),
         )
         for name, cfg in data.get("projects", {}).items()
     }
 
-    return Manifest(projects=projects)
+    return Manifest(projects=projects, ignore_dirs=default_ignore_dirs)

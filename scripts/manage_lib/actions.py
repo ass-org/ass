@@ -14,104 +14,57 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
-import importlib.util
 import logging
 import shutil
 import sys
-from pathlib import Path
-from typing import Callable, Optional
 
-from .model import AppContext, ProjectConfig
+from .build_helpers import get_project_install_dir
+from .dispatch import dispatch_to_projects, should_use_prebuilt
+from .model import AppContext
 from .tree import list_like_find
 from .utils import (
-    create_zip_archive,
     copy_dirs_with_excludes,
+    create_tar_xz_archive,
+    create_zip_archive,
+    ensure_artifact_destination,
     format_ball_filename,
-    format_ball_url,
     get_project_dirname,
     git_check_rev_mismatch,
     git_clone,
     git_safe_checkout_and_pull,
     try_download_and_extract_zip,
 )
+from .versioning import generate_project_version
 
 logger = logging.getLogger(__name__)
 
 
-def _load_project_hook(project_dir: Path, project_name: str, action_name: str) -> Optional[Callable]:
-    func_name = f"do_{action_name}"
-    hook_file = project_dir / "scripts" / "manage_hooks.py"
-    if hook_file.is_file():
-        module_name = f"ass_hook_{project_name.replace('-', '_')}"
-        spec = importlib.util.spec_from_file_location(module_name, hook_file)
-        if spec and spec.loader:
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            return getattr(module, func_name, None)
-    return None
+# =====================================================================
+# Pure dispatch actions
+# =====================================================================
+
+def do_configure(context: AppContext) -> None:
+    dispatch_to_projects(context, "configure", build_only=True)
 
 
-def _should_use_prebuilt(context: AppContext, proj: ProjectConfig) -> bool:
-    """
-    Decide whether a missing dependency should be fetched as a prebuilt archive
-    instead of cloned from git.
-    """
-    if context.options.from_source:
-        return False
-    if context.options.profile in ("core-dev", "distro"):
-        return False
-    # Never use a prebuilt for the target project itself (unless target is "all")
-    if context.options.project == proj.name:
-        return False
-    return True
+def do_make(context: AppContext) -> None:
+    dispatch_to_projects(context, "make", build_only=True)
 
 
-def _dispatch_to_projects(
-    context: AppContext,
-    action_name: str,
-    *,
-    build_only: bool = True,
-    allow_missing_dirs: bool = False,
-) -> bool:
-    """
-    Run do_<action> on dependency-ordered projects.
-    Returns True if at least one project hook was executed.
-    """
-    target = context.options.project
-    ordered_projects = context.manifest.resolve_order(target, build_only=build_only)
-    ran_any = False
+def do_test(context: AppContext) -> None:
+    dispatch_to_projects(context, "test", build_only=True)
 
-    for proj in ordered_projects:
-        dirname = get_project_dirname(proj.name)
-        proj_dir = context.workspace_dir / dirname
-        prebuilt_proj_dir = context.prebuilt_dir / dirname
 
-        if not proj_dir.is_dir():
-            if prebuilt_proj_dir.is_dir():
-                logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir}, skipping {action_name}.")
-                continue
-            if allow_missing_dirs:
-                logger.info(f"[{proj.name}] Not found on disk ({proj_dir}), skipping {action_name}.")
-                continue
-            raise FileNotFoundError(
-                f"[{proj.name}] Not found at {proj_dir} (and no prebuilt at {prebuilt_proj_dir}). "
-                f"Did you run 'manage.py setup {target} --profile={context.options.profile}' first?"
-            )
+def do_codesign(context: AppContext) -> None:
+    dispatch_to_projects(context, "codesign", build_only=True)
 
-        hook_fn = _load_project_hook(proj_dir, proj.name, action_name)
-        if hook_fn is None:
-            logger.info(f"[{proj.name}] No do_{action_name} hook in {proj_dir}/scripts/manage_hooks.py (no-op).")
-            continue
 
-        logger.info(f"[{proj.name}] Running do_{action_name}...")
-        hook_fn(context, proj, proj_dir)
-        ran_any = True
-
-    return ran_any
+def do_install(context: AppContext) -> None:
+    dispatch_to_projects(context, "install", build_only=True)
 
 
 # =====================================================================
-# Partially centralized actions
+# Centralized / partially centralized actions
 # =====================================================================
 
 def do_doctor(context: AppContext) -> None:
@@ -141,7 +94,7 @@ def do_doctor(context: AppContext) -> None:
         logger.error(f"[ass] {missing} missing prerequisite(s).")
         sys.exit(2)
 
-    _dispatch_to_projects(context, "doctor", build_only=False, allow_missing_dirs=True)
+    dispatch_to_projects(context, "doctor", build_only=False, allow_missing_dirs=True)
 
 
 def do_setup(context: AppContext) -> None:
@@ -154,8 +107,8 @@ def do_setup(context: AppContext) -> None:
 
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
-        proj_dir = context.workspace_dir / dirname
-        prebuilt_proj_dir = context.prebuilt_dir / dirname
+        proj_dir = context.paths.workspace_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
 
         # Case 1: Project is already present on disk (local clone or CI actions/checkout).
         # Never touch git unless --sync is explicitly requested.
@@ -168,12 +121,20 @@ def do_setup(context: AppContext) -> None:
             continue
 
         # Case 2: Project is absent on disk.
-        if _should_use_prebuilt(context, proj):
+        if should_use_prebuilt(context, proj):
             if prebuilt_proj_dir.is_dir():
                 logger.info(f"[{proj.name}] Prebuilt already cached at {prebuilt_proj_dir}")
                 continue
 
-            ball_url = format_ball_url(proj, context.host.pretty, build_type, "portable")
+            ball_rel = proj.ball_pattern.format(
+                rev=proj.rev,
+                project=proj.name,
+                pkg_rev=proj.pkg_rev,
+                os_pretty=context.host.pretty,
+                build_type=build_type,
+                kind="portable",
+            )
+            ball_url = f"{proj.ball_base}{ball_rel}"
             if try_download_and_extract_zip(ball_url, prebuilt_proj_dir):
                 continue
 
@@ -183,33 +144,58 @@ def do_setup(context: AppContext) -> None:
             )
 
         logger.info(f"[{proj.name}] Cloning into {proj_dir} (rev={proj.rev})")
-        git_clone(context.workspace_dir, proj.repo_base, proj.name, proj.rev)
+        git_clone(context.paths.workspace_dir, proj.repo_base, proj.name, proj.rev)
 
-    _dispatch_to_projects(context, "setup", build_only=False, allow_missing_dirs=True)
+    dispatch_to_projects(context, "setup", build_only=False, allow_missing_dirs=True)
 
 
 def do_tree(context: AppContext) -> None:
-    list_like_find(context.workspace_dir / "ass")
+    list_like_find(context.paths.workspace_dir / "ass")
     target = context.options.project
     ordered_projects = context.manifest.resolve_order(target, build_only=False)
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
-        proj_dir = context.workspace_dir / dirname
-        prebuilt_proj_dir = context.prebuilt_dir / dirname
+        proj_dir = context.paths.workspace_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
         if proj_dir.is_dir():
             list_like_find(proj_dir)
         elif prebuilt_proj_dir.is_dir():
             list_like_find(prebuilt_proj_dir)
 
+
+def do_version(context: AppContext) -> None:
+    target = context.options.project
+    ordered_projects = context.manifest.resolve_order(target, build_only=False)
+    for proj in ordered_projects:
+        proj_dir = context.paths.workspace_dir / get_project_dirname(proj.name)
+        if proj_dir.is_dir():
+            ver = generate_project_version(proj_dir, fallback_rev=proj.rev)
+            print(f"{proj.name}={ver}")
+
+
+def do_clean(context: AppContext) -> None:
+    target = context.options.project
+    ordered_projects = context.manifest.resolve_order(target, build_only=True)
+    for proj in ordered_projects:
+        proj_dir = context.paths.workspace_dir / get_project_dirname(proj.name)
+        for bname in ("build-lin", "build-mac", "build-win"):
+            bdir = proj_dir / bname
+            if bdir.is_dir():
+                shutil.rmtree(bdir)
+                logger.info(f"[{proj.name}] Removed {bdir}")
+
+
 def do_bundle(context: AppContext) -> None:
     target = context.options.project
     build_type = context.options.build_type
+    profile = context.options.profile
+    ignore_dirs = context.manifest.ignore_dirs
 
     if context.options.source_only_bundle:
         ordered_projects = context.manifest.resolve_order(target, build_only=False)
-        src_dirs = [context.workspace_dir / "ass"]
+        src_dirs = [context.paths.workspace_dir / "ass"]
         for proj in ordered_projects:
-            pdir = context.workspace_dir / get_project_dirname(proj.name)
+            pdir = context.paths.workspace_dir / get_project_dirname(proj.name)
             if pdir.is_dir():
                 src_dirs.append(pdir)
         ref_proj = (
@@ -220,70 +206,65 @@ def do_bundle(context: AppContext) -> None:
         artifact_name = format_ball_filename(ref_proj, "any", "any", "sources")
         if target == "all":
             artifact_name = artifact_name.replace(f"ass-{ref_proj.name}-", "ass-all-")
-        out_dir = context.artifacts_dir / artifact_name
-        out_dir.mkdir(parents=True, exist_ok=True)
-        excludes = { ".git", "__pycache__" }
-        copy_dirs_with_excludes(src_dirs, excludes, out_dir)
 
-        if context.options.no_zip:
+        out_dir = context.paths.artifacts_dir / artifact_name
+        fmt = getattr(context.options, "format", None) or "tar.xz"
+        if fmt == "dir":
+            ensure_artifact_destination(out_dir, profile)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            copy_dirs_with_excludes(src_dirs, ignore_dirs, out_dir)
             print(f"ARTIFACT={artifact_name}")
         else:
-            artifact_name_zip = artifact_name + ".zip"
-            create_zip_archive(out_dir, context.artifacts_dir / artifact_name_zip)
-            print(f"ARTIFACT={artifact_name_zip}")
+            ext = ".tar.xz" if fmt == "tar.xz" else ".zip"
+            artifact_archive = artifact_name + ext
+            out_archive = context.paths.artifacts_dir / artifact_archive
+            ensure_artifact_destination(out_archive, profile)
+            ensure_artifact_destination(out_dir, profile)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            copy_dirs_with_excludes(src_dirs, ignore_dirs, out_dir)
+            if fmt == "tar.xz":
+                create_tar_xz_archive(out_dir, out_archive, ignore_dirs=ignore_dirs)
+            else:
+                create_zip_archive(out_dir, out_archive, ignore_dirs=ignore_dirs)
+            shutil.rmtree(out_dir)
+            print(f"ARTIFACT={artifact_archive}")
         return
 
-    ran_hook = _dispatch_to_projects(context, "bundle", build_only=True)
+    if target == "all":
+        raise RuntimeError("Unsupported 'all' for bundle without --source-only-bundle")
+
+    ref_proj = context.manifest.projects[target]
+    if not ref_proj.distributable:
+        logger.warning(f"[{ref_proj.name}] Project is marked distributable=false in manifest; skipping bundle.")
+        return
+
+    ran_hook = dispatch_to_projects(context, "bundle", build_only=True)
     if not ran_hook:
-        # Hello-world fallback artifact so CI pipelines can be wired end-to-end
-        src_dirs = [context.workspace_dir / "ass"]
-        ref_proj = (
-            context.manifest.projects[target]
-            if target in context.manifest.projects
-            else next(iter(context.manifest.projects.values()))
-        )
-        # FIXME should be the install dir
-        pdir = context.workspace_dir / get_project_dirname(ref_proj.name)
-        if pdir.is_dir():
-            src_dirs.append(pdir)
+        install_src = get_project_install_dir(context, ref_proj.name)
+        if not install_src.is_dir():
+            raise FileNotFoundError(
+                f"[{ref_proj.name}] Install directory not found: {install_src}. "
+                f"Did you run 'manage.py install {target} --profile={profile}' first?"
+            )
 
         artifact_name = format_ball_filename(ref_proj, context.host.pretty, build_type, "portable")
-        if target == "all":
-            raise RuntimeError("Unsupported 'all' for bundle without --source-only-bundle")
-
-        out_dir = context.artifacts_dir / artifact_name
-        out_dir.mkdir(parents=True, exist_ok=True)
-        excludes = { ".git", "__pycache__" }
-        copy_dirs_with_excludes(src_dirs, excludes, out_dir)
-
-        if context.options.no_zip:
+        out_dir = context.paths.artifacts_dir / artifact_name
+        fmt = getattr(context.options, "format", None) or "zip"
+        if fmt == "dir":
+            ensure_artifact_destination(out_dir, profile)
+            shutil.copytree(install_src, out_dir, symlinks=True)
             print(f"ARTIFACT={artifact_name}")
         else:
-            artifact_name_zip = artifact_name + ".zip"
-            create_zip_archive(out_dir, context.artifacts_dir / artifact_name_zip)
-            print(f"ARTIFACT={artifact_name_zip}")
+            ext = ".tar.xz" if fmt == "tar.xz" else ".zip"
+            artifact_archive = artifact_name + ext
+            out_archive = context.paths.artifacts_dir / artifact_archive
+            ensure_artifact_destination(out_archive, profile)
+            ensure_artifact_destination(out_dir, profile)
+            shutil.copytree(install_src, out_dir, symlinks=True)
+            if fmt == "tar.xz":
+                create_tar_xz_archive(out_dir, out_archive, ignore_dirs=ignore_dirs)
+            else:
+                create_zip_archive(out_dir, out_archive, ignore_dirs=ignore_dirs)
+            shutil.rmtree(out_dir)
+            print(f"ARTIFACT={artifact_archive}")
         return
-
-
-# =====================================================================
-# Mostly decentralized actions
-# =====================================================================
-
-def do_configure(context: AppContext) -> None:
-    _dispatch_to_projects(context, "configure", build_only=True)
-
-
-def do_make(context: AppContext) -> None:
-    _dispatch_to_projects(context, "make", build_only=True)
-
-
-def do_test(context: AppContext) -> None:
-    _dispatch_to_projects(context, "test", build_only=True)
-
-
-def do_codesign(context: AppContext) -> None:
-    _dispatch_to_projects(context, "codesign", build_only=True)
-
-
-def do_install(context: AppContext) -> None:
-    _dispatch_to_projects(context, "install", build_only=True)
