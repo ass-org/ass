@@ -37,6 +37,7 @@ rev = "v0.5.1"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "sdl", kind = "binary" },
+  { name = "ffmpeg", kind = "binary" },
 ]
 
 [projects.mod-skel-source]

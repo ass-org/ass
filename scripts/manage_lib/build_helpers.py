@@ -209,6 +209,50 @@ def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
             shutil.copytree(fw, dst_fw, symlinks=True)
 
 
+def resolve_ffmpeg_dir(context: AppContext) -> Path | None:
+    """Locate staged/installed/prebuilt ass-ffmpeg directory for non-distro builds."""
+    if context.options.profile == "distro":
+        return None
+    for candidate in (
+        get_project_install_dir(context, "ffmpeg"),
+        context.paths.prebuilts_dir / "ass-ffmpeg",
+        context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
+    ):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def stage_ffmpeg_runtime(context: AppContext, dst_dir: Path) -> None:
+    """Copy shipped FFmpeg shared runtime libraries into dst_dir for non-distro builds."""
+    ff_dir = resolve_ffmpeg_dir(context)
+    if not ff_dir:
+        return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    plat = context.host.sys_platform
+    if plat in ("linux", "steamrt"):
+        patterns = ("libav*.so*", "libsw*.so*")
+        subdirs = ("lib", "lib64")
+    elif plat == "darwin":
+        patterns = ("libav*.dylib", "libsw*.dylib")
+        subdirs = ("lib",)
+    elif plat == "win32":
+        patterns = ("av*.dll", "sw*.dll")
+        subdirs = ("bin", "lib")
+    else:
+        return
+    for sub in subdirs:
+        sdir = ff_dir / sub
+        if not sdir.is_dir():
+            continue
+        for pat in patterns:
+            for lib in sdir.glob(pat):
+                dst = dst_dir / lib.name
+                if dst.exists() or dst.is_symlink():
+                    dst.unlink()
+                shutil.copy2(lib, dst, follow_symlinks=False)
+
+
 def build_output_dir(context: AppContext, proj_dir: Path) -> Path:
     plat = context.host.sys_platform
     btype = context.options.build_type

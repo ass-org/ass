@@ -38,6 +38,9 @@ def external_pkgconfig_paths(context: AppContext) -> list[Path]:
         context.paths.installs_dir / "ass-sdl",
         context.paths.prebuilts_dir / "ass-sdl",
         context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
+        context.paths.installs_dir / "ass-ffmpeg",
+        context.paths.prebuilts_dir / "ass-ffmpeg",
+        context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
     ]
     found: set[Path] = set()
     for root in roots:
