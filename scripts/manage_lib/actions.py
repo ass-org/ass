@@ -121,18 +121,25 @@ def do_setup(context: AppContext) -> None:
 
             is_noarch = proj.type == "assets"
             ball_os = "any" if is_noarch else context.host.pretty
-            ball_bt = "any" if is_noarch else build_type
-            ball_rel = proj.ball_pattern.format(
-                rev=proj.rev,
-                project=proj.name,
-                pkg_rev=proj.pkg_rev,
-                os_pretty=ball_os,
-                build_type=ball_bt,
-                kind="portable",
-            )
             ext = ".zip" if (is_noarch or context.host.sys_platform == "win32") else ".tar.xz"
-            ball_url = f"{proj.ball_base}{ball_rel}{ext}"
-            if try_download_and_extract_archive(ball_url, prebuilt_proj_dir):
+            bt_candidates = ["any"] if is_noarch else (
+                [build_type, "RelWithDebInfo"] if build_type != "RelWithDebInfo" else [build_type]
+            )
+            fetched = False
+            for cand_bt in bt_candidates:
+                ball_rel = proj.ball_pattern.format(
+                    rev=proj.rev,
+                    project=proj.name,
+                    pkg_rev=proj.pkg_rev,
+                    os_pretty=ball_os,
+                    build_type=cand_bt,
+                    kind="portable",
+                )
+                ball_url = f"{proj.ball_base}{ball_rel}{ext}"
+                if try_download_and_extract_archive(ball_url, prebuilt_proj_dir):
+                    fetched = True
+                    break
+            if fetched:
                 continue
 
             # Chicken-and-egg fallback: prebuilt not available yet -> clone from source
