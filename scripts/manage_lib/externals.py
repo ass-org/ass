@@ -79,9 +79,17 @@ def setup_externals(context: AppContext) -> None:
     plat = "linux" if context.host.sys_platform in ("linux", "steamrt") else context.host.sys_platform
     url_key = f"{plat}_url"
     sha_key = f"{plat}_sha256"
+    target_projects = {
+        p.name for p in context.manifest.resolve_order(context.options.project, build_only=False)
+    }
 
     for lib_name, cfg in data.items():
-        if isinstance(cfg, dict) and url_key in cfg and cfg[url_key].endswith(".zip"):
+        if not isinstance(cfg, dict):
+            continue
+        allowed_projects = cfg.get("projects")
+        if allowed_projects and not (target_projects & set(allowed_projects)):
+            continue
+        if url_key in cfg and cfg[url_key].endswith(".zip"):
             _setup_zip_external(
                 f"{lib_name}-{plat}",
                 cfg[url_key],
