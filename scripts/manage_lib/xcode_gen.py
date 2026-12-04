@@ -162,6 +162,7 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
             f"\t\t{cid} /* {cname} */ = {{\n"
             f"\t\t\tisa = XCBuildConfiguration;\n"
             f"\t\t\tbuildSettings = {{\n"
+            f'\t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;\n'
             f'\t\t\t\tCLANG_C_LANGUAGE_STANDARD = gnu11;\n'
             f'\t\t\t\tMACOSX_DEPLOYMENT_TARGET = 15.0;\n'
             f'\t\t\t\tSDKROOT = macosx;\n'

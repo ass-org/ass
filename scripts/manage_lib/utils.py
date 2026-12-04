@@ -266,13 +266,23 @@ def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | Non
 
 
 def create_tar_xz_archive(src_dir: Path, out_tar_xz: Path, ignore_dirs: set[str] | None = None) -> None:
-    """Create a .tar.xz archive from one directory (ideal for Debian/Linux sourceballs)."""
+    """Create a .tar.xz archive from one directory, preserving file and directory symlinks."""
     if ignore_dirs is None:
         ignore_dirs = set()
     out_tar_xz.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(out_tar_xz, "w:xz") as tf:
-        for root, dirs, files in os.walk(src_dir):
-            dirs[:] = sorted(d for d in dirs if d not in ignore_dirs)
+        for root, dirs, files in os.walk(src_dir, followlinks=False):
+            kept_dirs = []
+            for d in sorted(dirs):
+                if d in ignore_dirs:
+                    continue
+                dpath = Path(root) / d
+                if dpath.is_symlink():
+                    arcname = (Path(src_dir.name) / dpath.relative_to(src_dir)).as_posix()
+                    tf.add(dpath, arcname=arcname, recursive=False)
+                else:
+                    kept_dirs.append(d)
+            dirs[:] = kept_dirs
             for fname in sorted(files):
                 fpath = Path(root) / fname
                 arcname = (Path(src_dir.name) / fpath.relative_to(src_dir)).as_posix()
