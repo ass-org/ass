@@ -48,7 +48,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT }}
-          path: ass/artifacts/${{ env.ARTIFACT }}
+          path: artifacts/${{ env.ARTIFACT }}
           retention-days: 90
 
       - name: publish release / prerelease

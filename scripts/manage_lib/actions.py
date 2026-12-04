@@ -25,6 +25,7 @@ from .model import AppContext, ProjectConfig
 from .tree import list_like_find
 from .utils import (
     create_zip_archive,
+    copy_dirs_with_excludes,
     format_ball_filename,
     format_ball_url,
     get_project_dirname,
@@ -219,25 +220,50 @@ def do_bundle(context: AppContext) -> None:
         artifact_name = format_ball_filename(ref_proj, "any", "any", "sources")
         if target == "all":
             artifact_name = artifact_name.replace(f"ass-{ref_proj.name}-", "ass-all-")
-        out_zip = context.artifacts_dir / artifact_name
-        create_zip_archive(src_dirs, out_zip)
-        print(f"ARTIFACT={artifact_name}")
+        out_dir = context.artifacts_dir / artifact_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        excludes = { ".git", "__pycache__" }
+        copy_dirs_with_excludes(src_dirs, excludes, out_dir)
+
+        if context.options.no_zip:
+            print(f"ARTIFACT={artifact_name}")
+        else:
+            artifact_name_zip = artifact_name + ".zip"
+            create_zip_archive(out_dir, context.artifacts_dir / artifact_name_zip)
+            print(f"ARTIFACT={artifact_name_zip}")
         return
 
     ran_hook = _dispatch_to_projects(context, "bundle", build_only=True)
     if not ran_hook:
         # Hello-world fallback artifact so CI pipelines can be wired end-to-end
+        src_dirs = [context.workspace_dir / "ass"]
         ref_proj = (
             context.manifest.projects[target]
             if target in context.manifest.projects
             else next(iter(context.manifest.projects.values()))
         )
+        # FIXME should be the install dir
+        pdir = context.workspace_dir / get_project_dirname(ref_proj.name)
+        if pdir.is_dir():
+            src_dirs.append(pdir)
+
         artifact_name = format_ball_filename(ref_proj, context.host.pretty, build_type, "portable")
-        out_zip = context.artifacts_dir / artifact_name
-        src_dir = context.workspace_dir / get_project_dirname(ref_proj.name)
-        create_zip_archive([src_dir] if src_dir.is_dir() else [context.workspace_dir / "ass"], out_zip)
-        logger.info(f"[ass] Created hello-world bundle: {out_zip}")
-        print(f"ARTIFACT={artifact_name}")
+        if target == "all":
+            raise RuntimeError("Unsupported 'all' for bundle without --source-only-bundle")
+
+        out_dir = context.artifacts_dir / artifact_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        excludes = { ".git", "__pycache__" }
+        copy_dirs_with_excludes(src_dirs, excludes, out_dir)
+
+        if context.options.no_zip:
+            print(f"ARTIFACT={artifact_name}")
+        else:
+            artifact_name_zip = artifact_name + ".zip"
+            create_zip_archive(out_dir, context.artifacts_dir / artifact_name_zip)
+            print(f"ARTIFACT={artifact_name_zip}")
+        return
+
 
 # =====================================================================
 # Mostly decentralized actions

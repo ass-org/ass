@@ -18,9 +18,6 @@ from pathlib import Path
 import tomllib
 from .model import DepKind, Dependency, ProjectConfig, Manifest
 
-DEFAULT_BALL_PATTERN = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}.zip"
-
-
 def _parse_dependencies(raw_deps: list[str | dict]) -> list[Dependency]:
     deps: list[Dependency] = []
     for item in raw_deps:
@@ -71,8 +68,10 @@ def load_manifest(manifest_dir: Path) -> Manifest:
             _additive_merge(data, local_data)
 
     defaults = data.get("project_defaults", {})
+    default_ball_pattern = defaults.get("ball_pattern")
+    if not default_ball_pattern:
+        raise ValueError("Manifest does not contains a project_defaults.ball_pattern value")
     default_ball_base = defaults.get("ball_base", "")
-    default_ball_pattern = defaults.get("ball_pattern", DEFAULT_BALL_PATTERN)
     default_repo_base = defaults.get("repo_base", "")
     default_pkg_rev = str(defaults.get("pkg_rev", "1"))
 

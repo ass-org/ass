@@ -14,16 +14,19 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+import fnmatch
 import logging
 import os
 import platform
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.request
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path
 from .model import OSInfo, ProjectConfig
 
@@ -180,19 +183,83 @@ def try_download_and_extract_zip(url: str, dest_dir: Path) -> bool:
         tmp_path.unlink(missing_ok=True)
 
 
-def create_zip_archive(src_dirs: list[Path], out_zip: Path, ignore_dirs: set[str] | None = None) -> Path:
-    """Create a portable .zip archive from one or more directories."""
+def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | None = {}) -> None:
+    """Create a portable .zip archive from one directory."""
     if ignore_dirs is None:
         ignore_dirs = {".git", "__pycache__", "build", "artifacts", ".prebuilts"}
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for src in src_dirs:
-            if not src.is_dir():
+        for root, dirs, files in os.walk(src_dir):
+            dirs[:] = sorted(d for d in dirs if d not in ignore_dirs)
+            for fname in sorted(files):
+                fpath = Path(root) / fname
+                arcname = Path(src_dir.name) / fpath.relative_to(src_dir)
+                zf.write(fpath, arcname)
+
+def copy_dirs_with_excludes(
+    src_dirs: Iterable[str | Path],
+    excludes: Iterable[str | Path],
+    out_dir: str | Path,
+) -> None:
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    # Normalise les motifs et ignore les lignes vides ou commentaires
+    raw_patterns = [
+        p.as_posix() if isinstance(p, Path) else p.strip()
+        for p in excludes
+    ]
+    patterns = [p for p in raw_patterns if p and not p.startswith("#")]
+
+    def is_ignored(rel_path: Path, is_dir: bool) -> bool:
+        rel_posix = rel_path.as_posix()
+        name = rel_path.name
+
+        for pat in patterns:
+            dir_only = pat.endswith("/")
+            clean_pat = pat.rstrip("/")
+
+            # Un motif finissant par '/' ne s'applique qu'aux dossiers
+            if dir_only and not is_dir:
                 continue
-            for root, dirs, files in os.walk(src):
-                dirs[:] = sorted(d for d in dirs if d not in ignore_dirs)
-                for fname in sorted(files):
-                    fpath = Path(root) / fname
-                    arcname = Path(src.name) / fpath.relative_to(src)
-                    zf.write(fpath, arcname)
-    return out_zip
+
+            # Si le motif contient un '/' (ex: "build/temp" ou "/root.txt"),
+            # on le compare au chemin relatif complet depuis la racine copiée
+            if "/" in clean_pat:
+                target_pat = clean_pat.lstrip("/")
+                if fnmatch.fnmatch(rel_posix, target_pat):
+                    return True
+            # Sinon, on le compare uniquement au nom du fichier/dossier (ex: "*.pyc", ".git")
+            else:
+                if fnmatch.fnmatch(name, clean_pat):
+                    return True
+
+        return False
+
+    for src in src_dirs:
+        src_path = Path(src)
+        dest = out_path / src_path.name
+
+        if src_path.is_dir():
+            def ignore_func(current_dir: str, names: list[str]) -> set[str]:
+                current_path = Path(current_dir)
+                rel_dir = current_path.relative_to(src_path)
+                ignored = set()
+
+                for name in names:
+                    item_path = current_path / name
+                    if is_ignored(rel_dir / name, item_path.is_dir()):
+                        ignored.add(name)
+
+                return ignored
+
+            shutil.copytree(
+                src_path,
+                dest,
+                symlinks=True,
+                dirs_exist_ok=True,
+                ignore=ignore_func,
+            )
+        else:
+            if not is_ignored(Path(src_path.name), is_dir=False):
+                shutil.copy2(src_path, dest, follow_symlinks=False)

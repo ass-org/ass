@@ -157,11 +157,8 @@ def main() -> None:
 
     p_bundle = action_subparsers.add_parser("bundle", help="Produce distributable .zip archive")
     _add_common_action_args(p_bundle, default_project="desktop")
-    p_bundle.add_argument(
-        "--source-only-bundle",
-        action="store_true",
-        help="Produce a source-only archive",
-    )
+    p_bundle.add_argument("--source-only-bundle", action="store_true", help="Produce a source-only archive")
+    p_bundle.add_argument("--no-zip", action="store_true", help="Don't compress, useful when CI insist to do it")
     p_bundle.set_defaults(func=do_bundle)
 
     options = parser.parse_args()
@@ -182,7 +179,7 @@ def main() -> None:
         manifest=load_manifest(options.manifest_dir),
         workspace_dir=WORKSPACE_DIR,
         prebuilt_dir=WORKSPACE_DIR / ".prebuilts",
-        artifacts_dir=ROOT_DIR / "artifacts",
+        artifacts_dir=WORKSPACE_DIR / "artifacts",
     )
     options.func(context)
 

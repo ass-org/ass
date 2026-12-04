@@ -1,6 +1,6 @@
 [project_defaults]
 ball_base = "https://ass-project.org/pub/dist"
-ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}.zip"
+ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}"
 repo_base = "https://ass-project.org/cgit"
 pkg_rev = "1"
 
