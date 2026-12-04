@@ -118,15 +118,18 @@ def do_setup(context: AppContext) -> None:
                 logger.info(f"[{proj.name}] Prebuilt already cached at {prebuilt_proj_dir}")
                 continue
 
+            is_noarch = proj.type == "assets"
+            ball_os = "any" if is_noarch else context.host.pretty
+            ball_bt = "any" if is_noarch else build_type
             ball_rel = proj.ball_pattern.format(
                 rev=proj.rev,
                 project=proj.name,
                 pkg_rev=proj.pkg_rev,
-                os_pretty=context.host.pretty,
-                build_type=build_type,
+                os_pretty=ball_os,
+                build_type=ball_bt,
                 kind="portable",
             )
-            ext = ".zip" if context.host.sys_platform == "win32" else ".tar.xz"
+            ext = ".zip" if (is_noarch or context.host.sys_platform == "win32") else ".tar.xz"
             ball_url = f"{proj.ball_base}{ball_rel}{ext}"
             if try_download_and_extract_archive(ball_url, prebuilt_proj_dir):
                 continue
@@ -241,9 +244,12 @@ def do_bundle(context: AppContext) -> None:
                 f"Did you run 'manage.py install {target} --profile={profile}' first?"
             )
 
-        artifact_name = format_ball_filename(ref_proj, context.host.pretty, build_type, "portable")
+        is_noarch = ref_proj.type == "assets"
+        ball_os = "any" if is_noarch else context.host.pretty
+        ball_bt = "any" if is_noarch else build_type
+        artifact_name = format_ball_filename(ref_proj, ball_os, ball_bt, "portable")
         out_dir = context.paths.artifacts_dir / artifact_name
-        default_fmt = "zip" if context.host.sys_platform == "win32" else "tar.xz"
+        default_fmt = "zip" if (is_noarch or context.host.sys_platform == "win32") else "tar.xz"
         fmt = getattr(context.options, "format", None) or default_fmt
         if fmt == "dir":
             ensure_artifact_destination(out_dir, profile)
