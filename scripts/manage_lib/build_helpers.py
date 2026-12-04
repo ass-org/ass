@@ -156,22 +156,26 @@ def resolve_sdl_dir(context: AppContext) -> Path | None:
 
 def _enrich_targets_with_sdl(context: AppContext, targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     sdl_dir = resolve_sdl_dir(context)
-    if not sdl_dir:
-        return targets
+    sdk_dir = resolve_dep_dir(context, "sdk")
     plat = context.host.sys_platform
     enriched: list[dict[str, Any]] = []
     for tgt in targets:
-        if "SDL3" not in tgt.get("frameworks", []):
-            enriched.append(tgt)
-            continue
         copy_t = dict(tgt)
-        if plat == "darwin":
-            copy_t["framework_dirs"] = [*copy_t.get("framework_dirs", []), str(sdl_dir)]
-            copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "SDL3.framework" / "Headers")]
-        elif plat == "win32":
-            copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "include")]
-            copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_dir / "lib" / "x64")]
-            copy_t["libs"] = [*copy_t.get("libs", []), "SDL3.lib"]
+        # Resolve ../ass-sdk/include to prebuilts/ass-sdk/include when using prebuilt SDK
+        if sdk_dir and (sdk_dir / "include").is_dir():
+            sdk_inc = str(sdk_dir / "include")
+            copy_t["include_dirs"] = [
+                sdk_inc if inc == "../ass-sdk/include" else inc
+                for inc in copy_t.get("include_dirs", [])
+            ]
+        if sdl_dir and "SDL3" in copy_t.get("frameworks", []):
+            if plat == "darwin":
+                copy_t["framework_dirs"] = [*copy_t.get("framework_dirs", []), str(sdl_dir)]
+                copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "SDL3.framework" / "Headers")]
+            elif plat == "win32":
+                copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "include")]
+                copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_dir / "lib" / "x64")]
+                copy_t["libs"] = [*copy_t.get("libs", []), "SDL3.lib"]
         enriched.append(copy_t)
     return enriched
 
