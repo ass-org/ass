@@ -17,6 +17,7 @@
 
 import argparse
 import concurrent.futures
+import json
 import logging
 import os
 import shlex
@@ -49,6 +50,7 @@ class RemoteHost:
     python: str = "python3"
     shell: str = "bash"
     has_gpu: bool = False
+    gui_runner_port: int | None = None
     env: dict[str, str] = field(default_factory=dict)
 
 
@@ -81,6 +83,7 @@ def load_remote_config(path: Path) -> RemoteConfig:
             python=cfg.get("python", "python3"),
             shell=cfg.get("shell", "bash"),
             has_gpu=bool(cfg.get("has_gpu", False)),
+            gui_runner_port=int(cfg["gui_runner_port"]) if "gui_runner_port" in cfg else None,
             env={str(k): str(v) for k, v in cfg.get("env", {}).items()},
         )
     return RemoteConfig(
@@ -167,6 +170,44 @@ def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
     subprocess.run(cmd, check=True)
 
 
+def run_manage_via_gui_runner(
+    host: RemoteHost,
+    manage_args: list[str],
+    build_type: str,
+    timeout_sec: int,
+) -> None:
+    if not host.gui_runner_port:
+        raise RuntimeError(
+            f"Host '{host.name}' has no 'gui_runner_port' configured in meta/remote.toml."
+        )
+    if timeout_sec <= 0:
+        raise ValueError("--timeout must be a positive integer when using --gui.")
+
+    payload = json.dumps({
+        "args": manage_args,
+        "timeout_sec": timeout_sec,
+        "env": {"BUILD_TYPE": build_type},
+    })
+    client_py = (
+        "import json, socket, sys; "
+        f"s = socket.create_connection(('127.0.0.1', {host.gui_runner_port}), timeout=10); "
+        f"s.settimeout({timeout_sec + 15}); "
+        f"s.sendall(({payload!r} + '\\n').encode('utf-8')); "
+        "buf = b''; "
+        "\nwhile not buf.endswith(b'\\n'):\n"
+        " c = s.recv(65536)\n"
+        " if not c: break\n"
+        " buf += c\n"
+        "s.close(); "
+        "r = json.loads(buf.decode('utf-8')); "
+        "sys.stdout.write(r.get('stdout', '')); "
+        "sys.stderr.write(r.get('stderr', '')); "
+        "sys.exit(int(r.get('rc', 1)))"
+    )
+    remote_cmd = f"{shlex.quote(host.python)} -c {shlex.quote(client_py)}"
+    _ssh_run(host, remote_cmd)
+
+
 def run_manage(
     host: RemoteHost,
     action: str,
@@ -174,14 +215,22 @@ def run_manage(
     profile: str,
     build_type: str,
     extra_args: list[str],
+    *,
+    use_gui: bool = False,
+    timeout_sec: int | None = None,
 ) -> None:
-    manage_args = [host.python, "./manage.py", action, project, f"--profile={profile}", *extra_args]
-    if action == "test" and not host.has_gpu and "--without-gpu" not in extra_args:
+    manage_args = [action, project, f"--profile={profile}", *extra_args]
+    if action == "test" and not host.has_gpu and not use_gui and "--without-gpu" not in extra_args:
         manage_args.append("--without-gpu")
+    if use_gui:
+        if timeout_sec is None:
+            raise ValueError("--timeout <seconds> is required when using --gui.")
+        run_manage_via_gui_runner(host, manage_args, build_type, timeout_sec)
+        return
     remote_cmd = (
         f"cd {shlex.quote(host.workspace)}/ass && "
         f"BUILD_TYPE={shlex.quote(build_type)} "
-        f"{shlex.join(manage_args)}"
+        f"{shlex.join([host.python, './manage.py', *manage_args])}"
     )
     _ssh_run(host, remote_cmd)
 
@@ -294,6 +343,8 @@ def main() -> None:
     p_run.add_argument("action", help="manage.py action (doctor, configure, make, test, install, bundle, clean)")
     p_run.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
     p_run.add_argument("--no-sync", action="store_true", help="Skip rsync before running")
+    p_run.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
+    p_run.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
     p_run.add_argument("--profile", default=None, help="Override manage.py --profile")
     p_run.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_run.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to manage.py")
@@ -357,7 +408,16 @@ def main() -> None:
         def _do_run(h: RemoteHost) -> None:
             if not args.no_sync:
                 sync_workspace(cfg, h)
-            run_manage(h, args.action, args.project, profile, btype, extra)
+            run_manage(
+                h,
+                args.action,
+                args.project,
+                profile,
+                btype,
+                extra,
+                use_gui=args.gui,
+                timeout_sec=args.timeout,
+            )
 
         _execute_across_hosts(_resolve_hosts(cfg, args.host), _do_run, args.parallel)
         return
