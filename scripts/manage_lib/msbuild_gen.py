@@ -51,11 +51,25 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
         tguid = _guid(f"{proj_name}:{tname}")
         vcxproj = build_win / f"{tname}.vcxproj"
 
-        inc_dirs = ";".join(f"..\\{inc.replace('/', chr(92))}" for inc in tgt.get("include_dirs", []))
+        inc_dirs = ";".join(
+            inc.replace("/", "\\") if Path(inc).is_absolute() else f"..\\{inc.replace('/', chr(92))}"
+            for inc in tgt.get("include_dirs", [])
+        )
+        lib_dirs = ";".join(d.replace("/", "\\") for d in tgt.get("lib_dirs", []))
+        libs = ";".join(tgt.get("libs", []))
         cl_items = "\n".join(
             f'    <ClCompile Include="..\\{src.replace("/", chr(92))}" />'
             for src in tgt.get("sources", [])
         )
+
+        link_block = ""
+        if lib_dirs or libs:
+            link_block = (
+                "    <Link>\n"
+                f"      <AdditionalLibraryDirectories>{lib_dirs};%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>\n"
+                f"      <AdditionalDependencies>{libs};%(AdditionalDependencies)</AdditionalDependencies>\n"
+                "    </Link>\n"
+            )
 
         xml = f"""<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -90,7 +104,7 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
       <LanguageStandard_C>stdc11</LanguageStandard_C>
       <WarningLevel>Level3</WarningLevel>
     </ClCompile>
-  </ItemDefinitionGroup>
+{link_block}  </ItemDefinitionGroup>
   <ItemGroup>
 {cl_items}
   </ItemGroup>

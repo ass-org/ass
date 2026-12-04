@@ -5,6 +5,10 @@ repo_base = "https://ass-project.org/cgit"
 pkg_rev = "1"
 ignore_dirs = [".git", "__pycache__", "build-lin", "build-mac", "build-win", "artifacts", "prebuilts", "installs"]
 
+[projects.sdl]
+type = "lib"
+rev = "main"
+
 [projects.assets]
 type = "assets"
 rev = "main"
@@ -22,6 +26,7 @@ type = "app"
 rev = "main"
 depends_on = [
   { name = "sdk", kind = "headers" },
+  { name = "sdl", kind = "binary" },
   { name = "tx", kind = "binary" },
   { name = "assets", kind = "binary" },
 ]
@@ -31,6 +36,7 @@ type = "companion"
 rev = "main"
 depends_on = [
   { name = "sdk", kind = "headers" },
+  { name = "sdl", kind = "binary" },
 ]
 
 [projects.mod-skel-source]

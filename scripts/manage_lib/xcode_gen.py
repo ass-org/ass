@@ -106,8 +106,14 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
             f"\t\t}};"
         )
 
-        inc_flags = " ".join(f'"-I../{inc}"' for inc in tgt.get("include_dirs", []))
-        fw_flags = " ".join(f'"-framework", "{fw}"' for fw in tgt.get("frameworks", []))
+        inc_flags = ", ".join(f'"-I../{inc}"' for inc in tgt.get("include_dirs", []))
+        fw_dirs = ", ".join(f'"{d}"' for d in tgt.get("framework_dirs", []))
+        fw_flags_list = []
+        for fw in tgt.get("frameworks", []):
+            fw_flags_list.extend([f'"-framework"', f'"{fw}"'])
+        if tgt.get("frameworks"):
+            fw_flags_list.append('"-Wl,-rpath,@executable_path"')
+        fw_flags = ", ".join(fw_flags_list)
         t_cfg_list_id = _xcode_id(f"CFGLIST:tgt:{proj_name}:{tname}")
         t_dbg_id = _xcode_id(f"CFG:tgt:Debug:{proj_name}:{tname}")
         t_rel_id = _xcode_id(f"CFG:tgt:RelWithDebInfo:{proj_name}:{tname}")
@@ -119,6 +125,7 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
                 f"\t\t\tbuildSettings = {{\n"
                 f'\t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n'
                 f'\t\t\t\tHEADER_SEARCH_PATHS = ({inc_flags});\n'
+                f'\t\t\t\tFRAMEWORK_SEARCH_PATHS = ({fw_dirs});\n'
                 f'\t\t\t\tOTHER_LDFLAGS = ({fw_flags});\n'
                 f'\t\t\t\tPRODUCT_NAME = "{tname}";\n'
                 f"\t\t\t}};\n"

@@ -20,6 +20,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .externals import external_pkgconfig_paths
 from .model import AppContext, ProjectConfig
 from .msbuild_gen import generate_msbuild_project
 from .utils import get_project_dirname, resolve_install_root, run_cmd
@@ -57,6 +58,85 @@ def resolve_dep_dir(context: AppContext, dep_name: str) -> Path | None:
     return None
 
 
+def resolve_sdl_dir(context: AppContext) -> Path | None:
+    """Locate staged/installed/prebuilt ass-sdl directory for non-distro builds."""
+    if context.options.profile == "distro":
+        return None
+    for candidate in (
+        get_project_install_dir(context, "sdl"),
+        context.paths.prebuilts_dir / "ass-sdl",
+        context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
+        context.paths.workspace_dir / "ass-sdl" / "build-mac" / "stage",
+        context.paths.workspace_dir / "ass-sdl" / "build-win" / "stage",
+    ):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def _enrich_targets_with_sdl(context: AppContext, targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sdl_dir = resolve_sdl_dir(context)
+    if not sdl_dir:
+        return targets
+    plat = context.host.sys_platform
+    enriched: list[dict[str, Any]] = []
+    for tgt in targets:
+        if "SDL3" not in tgt.get("frameworks", []):
+            enriched.append(tgt)
+            continue
+        copy_t = dict(tgt)
+        if plat == "darwin":
+            copy_t["framework_dirs"] = [*copy_t.get("framework_dirs", []), str(sdl_dir)]
+            copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "SDL3.framework" / "Headers")]
+        elif plat == "win32":
+            copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "include")]
+            copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_dir / "lib" / "x64")]
+            copy_t["libs"] = [*copy_t.get("libs", []), "SDL3.lib"]
+        enriched.append(copy_t)
+    return enriched
+
+
+def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
+    """Copy shipped SDL3 runtime library/framework into dst_dir (build or install dir) for non-distro builds."""
+    sdl_dir = resolve_sdl_dir(context)
+    if not sdl_dir:
+        return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    plat = context.host.sys_platform
+    if plat in ("linux", "steamrt"):
+        for lib_sub in ("lib", "lib64"):
+            ldir = sdl_dir / lib_sub
+            if ldir.is_dir():
+                for so in ldir.glob("libSDL3.so*"):
+                    dst = dst_dir / so.name
+                    if dst.exists() or dst.is_symlink():
+                        dst.unlink()
+                    shutil.copy2(so, dst, follow_symlinks=False)
+    elif plat == "win32":
+        dll = sdl_dir / "lib" / "x64" / "SDL3.dll"
+        if dll.is_file():
+            shutil.copy2(dll, dst_dir / "SDL3.dll")
+    elif plat == "darwin":
+        fw = sdl_dir / "SDL3.framework"
+        if fw.is_dir():
+            dst_fw = dst_dir / "SDL3.framework"
+            if dst_fw.exists():
+                shutil.rmtree(dst_fw)
+            shutil.copytree(fw, dst_fw, symlinks=True)
+
+
+def build_output_dir(context: AppContext, proj_dir: Path) -> Path:
+    plat = context.host.sys_platform
+    btype = context.options.build_type
+    if plat in ("linux", "steamrt"):
+        return meson_build_dir(proj_dir, btype)
+    if plat == "darwin":
+        return proj_dir / "build-mac" / "build" / btype
+    if plat == "win32":
+        return proj_dir / "build-win" / "out" / btype
+    raise RuntimeError(f"Unsupported platform: {plat}")
+
+
 def configure_native_project(
     context: AppContext,
     proj: ProjectConfig,
@@ -80,14 +160,19 @@ def configure_native_project(
             prefix = cli_prefix or os.getenv("PREFIX", "").strip() or "/usr"
         else:
             prefix = str(get_project_install_dir(context, proj.name))
+        pc_paths = external_pkgconfig_paths(context)
+        if pc_paths:
+            prev = os.environ.get("PKG_CONFIG_PATH", "")
+            joined = os.pathsep.join([*(str(p) for p in pc_paths), *([prev] if prev else [])])
+            os.environ["PKG_CONFIG_PATH"] = joined
         if (bdir / "build.ninja").is_file():
             run_cmd(proj_dir, ["meson", "configure", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}"])
         else:
             run_cmd(proj_dir, ["meson", "setup", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}"])
     elif plat == "darwin":
-        generate_xcode_project(proj_dir, get_project_dirname(proj.name), targets)
+        generate_xcode_project(proj_dir, get_project_dirname(proj.name), _enrich_targets_with_sdl(context, targets))
     elif plat == "win32":
-        generate_msbuild_project(proj_dir, get_project_dirname(proj.name), targets)
+        generate_msbuild_project(proj_dir, get_project_dirname(proj.name), _enrich_targets_with_sdl(context, targets))
     else:
         raise RuntimeError(f"Unsupported platform for configure: {plat}")
 

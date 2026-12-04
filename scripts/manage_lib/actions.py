@@ -20,6 +20,7 @@ import sys
 
 from .build_helpers import get_project_install_dir
 from .dispatch import dispatch_to_projects, should_use_prebuilt
+from .externals import setup_externals
 from .model import AppContext
 from .tree import list_like_find
 from .utils import (
@@ -146,6 +147,7 @@ def do_setup(context: AppContext) -> None:
         logger.info(f"[{proj.name}] Cloning into {proj_dir} (rev={proj.rev})")
         git_clone(context.paths.workspace_dir, proj.repo_base, proj.name, proj.rev)
 
+    setup_externals(context)
     dispatch_to_projects(context, "setup", build_only=False, allow_missing_dirs=True)
 
 

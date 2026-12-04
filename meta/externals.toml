@@ -1,0 +1,9 @@
+# ASS (Advanced Streaming Software) - Shared prebuilt external libraries
+# Used by manage.py setup for all non-distro profiles (contributor, modder, core-dev, ci).
+# SDL3 is managed by its own project (`ass-sdl`).
+# In --profile=distro, system libraries (via pkg-config) are always used unconditionally.
+
+[sdl3_shadercross]
+linux_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-linux-x64.zip"
+darwin_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-macos-arm64.zip"
+win32_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-windows-x64.zip"

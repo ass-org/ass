@@ -15,6 +15,7 @@
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
 import fnmatch
+import hashlib
 import logging
 import os
 import platform
@@ -131,6 +132,34 @@ def format_ball_filename(
         kind=kind,
     )
     return Path(rel).name
+
+
+def verify_sha256(path: Path, expected: str) -> None:
+    """Verify a file's SHA-256 digest when an expected hex digest is provided."""
+    if not expected:
+        return
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    actual = h.hexdigest().lower()
+    if actual != expected.lower():
+        raise RuntimeError(f"SHA256 mismatch for {path.name}: expected {expected}, got {actual}")
+
+
+def download_file(url: str, dest: Path, *, sha256: str = "") -> None:
+    """Download url to dest (skipping if already cached and non-empty), with optional SHA-256 check."""
+    if dest.is_file() and dest.stat().st_size > 0:
+        verify_sha256(dest, sha256)
+        logger.info(f"Cached: {dest.name}")
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    logger.info(f"Downloading {url} -> {dest.name}")
+    if shutil.which("curl"):
+        subprocess.run(["curl", "-fsSL", "-o", str(dest), url], check=True)
+    else:
+        urllib.request.urlretrieve(url, dest)
+    verify_sha256(dest, sha256)
 
 
 def try_download_and_extract_zip(url: str, dest_dir: Path) -> bool:
