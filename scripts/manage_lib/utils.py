@@ -172,18 +172,21 @@ def download_file(url: str, dest: Path, *, sha256: str = "") -> None:
     verify_sha256(dest, sha256)
 
 
-def try_download_and_extract_zip(url: str, dest_dir: Path) -> bool:
+def try_download_and_extract_archive(url: str, dest_dir: Path) -> bool:
     """
-    Download a prebuilt .zip archive and extract it into dest_dir.
+    Download a prebuilt archive (.tar.xz or .zip) and extract it into dest_dir,
+    stripping a single top-level wrapper directory if present.
     Returns True on success, False if not found (404) or unreachable (chicken-and-egg fallback).
     """
+    is_tar_xz = url.endswith(".tar.xz")
+    suffix = ".tar.xz" if is_tar_xz else ".zip"
     logger.info(f"Trying prebuilt archive: {url}")
     try:
         with urllib.request.urlopen(url, timeout=15) as resp:
             if resp.status != 200:
                 logger.warning(f"Prebuilt archive returned HTTP {resp.status}: {url}")
                 return False
-            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
                 tmp.write(resp.read())
                 tmp_path = Path(tmp.name)
     except urllib.error.HTTPError as e:
@@ -197,9 +200,20 @@ def try_download_and_extract_zip(url: str, dest_dir: Path) -> bool:
         return False
 
     try:
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(tmp_path, "r") as zf:
-            zf.extractall(dest_dir)
+        with tempfile.TemporaryDirectory() as extract_tmp:
+            extract_root = Path(extract_tmp)
+            if is_tar_xz:
+                with tarfile.open(tmp_path, "r:xz") as tf:
+                    tf.extractall(extract_root, filter="tar")
+            else:
+                with zipfile.ZipFile(tmp_path, "r") as zf:
+                    zf.extractall(extract_root)
+
+            entries = list(extract_root.iterdir())
+            src_root = entries[0] if (len(entries) == 1 and entries[0].is_dir()) else extract_root
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            shutil.copytree(src_root, dest_dir, symlinks=True)
         logger.info(f"Extracted prebuilt archive into {dest_dir}")
         return True
     finally:
@@ -207,17 +221,36 @@ def try_download_and_extract_zip(url: str, dest_dir: Path) -> bool:
 
 
 def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | None = None) -> None:
-    """Create a portable .zip archive from one directory."""
+    """Create a portable .zip archive from one directory, preserving Unix symlinks and permissions."""
     if ignore_dirs is None:
         ignore_dirs = set()
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for root, dirs, files in os.walk(src_dir):
-            dirs[:] = sorted(d for d in dirs if d not in ignore_dirs)
+        for root, dirs, files in os.walk(src_dir, followlinks=False):
+            kept_dirs = []
+            for d in sorted(dirs):
+                if d in ignore_dirs:
+                    continue
+                dpath = Path(root) / d
+                if dpath.is_symlink():
+                    arcname = (Path(src_dir.name) / dpath.relative_to(src_dir)).as_posix()
+                    zi = zipfile.ZipInfo(arcname)
+                    zi.create_system = 3
+                    zi.external_attr = (0o120777 << 16)
+                    zf.writestr(zi, os.readlink(dpath))
+                else:
+                    kept_dirs.append(d)
+            dirs[:] = kept_dirs
             for fname in sorted(files):
                 fpath = Path(root) / fname
-                arcname = Path(src_dir.name) / fpath.relative_to(src_dir)
-                zf.write(fpath, arcname)
+                arcname = (Path(src_dir.name) / fpath.relative_to(src_dir)).as_posix()
+                if fpath.is_symlink():
+                    zi = zipfile.ZipInfo(arcname)
+                    zi.create_system = 3
+                    zi.external_attr = (0o120777 << 16)
+                    zf.writestr(zi, os.readlink(fpath))
+                else:
+                    zf.write(fpath, arcname)
 
 
 def create_tar_xz_archive(src_dir: Path, out_tar_xz: Path, ignore_dirs: set[str] | None = None) -> None:

@@ -33,7 +33,7 @@ from .utils import (
     git_check_rev_mismatch,
     git_clone,
     git_safe_checkout_and_pull,
-    try_download_and_extract_zip,
+    try_download_and_extract_archive,
 )
 from .versioning import generate_project_version
 
@@ -126,8 +126,9 @@ def do_setup(context: AppContext) -> None:
                 build_type=build_type,
                 kind="portable",
             )
-            ball_url = f"{proj.ball_base}{ball_rel}"
-            if try_download_and_extract_zip(ball_url, prebuilt_proj_dir):
+            ext = ".zip" if context.host.sys_platform == "win32" else ".tar.xz"
+            ball_url = f"{proj.ball_base}{ball_rel}{ext}"
+            if try_download_and_extract_archive(ball_url, prebuilt_proj_dir):
                 continue
 
             # Chicken-and-egg fallback: prebuilt not available yet -> clone from source
@@ -242,7 +243,8 @@ def do_bundle(context: AppContext) -> None:
 
         artifact_name = format_ball_filename(ref_proj, context.host.pretty, build_type, "portable")
         out_dir = context.paths.artifacts_dir / artifact_name
-        fmt = getattr(context.options, "format", None) or "zip"
+        default_fmt = "zip" if context.host.sys_platform == "win32" else "tar.xz"
+        fmt = getattr(context.options, "format", None) or default_fmt
         if fmt == "dir":
             ensure_artifact_destination(out_dir, profile)
             shutil.copytree(install_src, out_dir, symlinks=True)
