@@ -106,7 +106,10 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
             f"\t\t}};"
         )
 
-        inc_flags = ", ".join(f'"-I../{inc}"' for inc in tgt.get("include_dirs", []))
+        inc_flags = ", ".join(
+            f'"{inc}"' if Path(inc).is_absolute() else f'"../{inc}"'
+            for inc in tgt.get("include_dirs", [])
+        )
         fw_dirs = ", ".join(f'"{d}"' for d in tgt.get("framework_dirs", []))
         fw_flags_list = []
         for fw in tgt.get("frameworks", []):
