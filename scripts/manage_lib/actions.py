@@ -73,17 +73,8 @@ def do_doctor(context: AppContext) -> None:
         f"[ass] Checking host prerequisites ({context.host.sys_platform}/{context.host.pretty})..."
     )
 
-    reqlist = ["python3", "git"]
-    if not context.options.skip_build_checks:
-        if context.host.sys_platform == "win32":
-            reqlist += ["dxc", "msbuild", "robocopy"]
-        elif context.host.sys_platform in ("linux", "steamrt"):
-            reqlist += ["meson", "gcc", "g++"]
-        elif context.host.sys_platform == "darwin":
-            reqlist += ["xcodebuild"]
-
     missing = 0
-    for req in reqlist:
+    for req in ("git",):
         reqpath = shutil.which(req)
         if reqpath:
             logger.info(f"[ass] {req} found: {reqpath}")

@@ -17,6 +17,7 @@
 import logging
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,43 @@ from .versioning import generate_project_version
 from .xcode_gen import generate_xcode_project
 
 logger = logging.getLogger(__name__)
+
+
+def require_tools(proj_name: str, tools: list[str]) -> None:
+    missing = []
+    for tool in tools:
+        found = shutil.which(tool)
+        if found:
+            logger.info(f"[{proj_name}] {tool} found: {found}")
+        else:
+            missing.append(tool)
+            logger.error(f"[{proj_name}] {tool} not found in PATH")
+    if missing:
+        logger.error(f"[{proj_name}] Missing prerequisite(s): {', '.join(missing)}")
+        sys.exit(2)
+
+
+def doctor_native_project(
+    context: AppContext,
+    proj: ProjectConfig,
+    *,
+    extra_linux: list[str] | None = None,
+    extra_darwin: list[str] | None = None,
+    extra_win32: list[str] | None = None,
+) -> None:
+    """Check OS-native C/C++ build tools required by Meson/Xcode/MSBuild projects."""
+    if getattr(context.options, "skip_build_checks", False):
+        return
+    plat = context.host.sys_platform
+    if plat in ("linux", "steamrt"):
+        tools = ["meson", "gcc", "g++", "pkg-config", *(extra_linux or [])]
+    elif plat == "darwin":
+        tools = ["xcodebuild", *(extra_darwin or [])]
+    elif plat == "win32":
+        tools = ["msbuild", "robocopy", *(extra_win32 or [])]
+    else:
+        tools = []
+    require_tools(proj.name, tools)
 
 
 def meson_build_dir(proj_dir: Path, build_type: str) -> Path:
