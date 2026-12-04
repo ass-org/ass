@@ -50,12 +50,20 @@ class Manifest:
     projects: dict[str, ProjectConfig]
     ignore_dirs: set[str] = field(default_factory=lambda: {".git", "__pycache__"})
 
-    def resolve_order(self, project_name: str, *, build_only: bool = True) -> list[ProjectConfig]:
+    def resolve_order(
+        self,
+        project_name: str,
+        *,
+        build_only: bool = True,
+        expand_runtime_deps: bool = False,
+    ) -> list[ProjectConfig]:
         """
         Return dependency-ordered list of projects (dependencies first).
         - project_name == "all": resolve all projects in topological order.
         - build_only=True: skip HEADERS and RUNTIME dependencies (only include BINARY deps).
         - build_only=False: include all dependency kinds (headers + binary + runtime).
+        - expand_runtime_deps=False: include RUNTIME deps themselves (e.g. prebuilt desktop),
+          without recursing into their transitive build dependencies (tx, sdl, assets).
         """
         if project_name != "all" and project_name not in self.projects:
             raise KeyError(f"Unknown project name: '{project_name}'")
@@ -64,19 +72,21 @@ class Manifest:
         visiting: set[str] = set()
         order: list[ProjectConfig] = []
 
-        def _dfs(name: str) -> None:
+        def _dfs(name: str, *, shallow: bool = False) -> None:
             if name in visited:
                 return
             if name in visiting:
                 raise ValueError(f"Cyclic dependency detected involving '{name}'")
             visiting.add(name)
             proj = self.projects[name]
-            for dep in proj.depends_on:
-                if dep.name not in self.projects:
-                    raise ValueError(f"Unknown dep '{dep.name}' for '{name}'")
-                if build_only and dep.kind in (DepKind.HEADERS, DepKind.RUNTIME):
-                    continue
-                _dfs(dep.name)
+            if not shallow:
+                for dep in proj.depends_on:
+                    if dep.name not in self.projects:
+                        raise ValueError(f"Unknown dep '{dep.name}' for '{name}'")
+                    if build_only and dep.kind in (DepKind.HEADERS, DepKind.RUNTIME):
+                        continue
+                    dep_shallow = (dep.kind == DepKind.RUNTIME and not expand_runtime_deps)
+                    _dfs(dep.name, shallow=dep_shallow)
             visiting.remove(name)
             visited.add(name)
             order.append(proj)

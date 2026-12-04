@@ -94,7 +94,8 @@ def do_setup(context: AppContext) -> None:
     target = context.options.project
     profile = context.options.profile
     build_type = context.options.build_type
-    ordered_projects = context.manifest.resolve_order(target, build_only=False)
+    expand_rt = context.options.from_source or profile in ("core-dev", "distro")
+    ordered_projects = context.manifest.resolve_order(target, build_only=False, expand_runtime_deps=expand_rt)
 
     logger.info(f"[ass] Workspace setup (project={target}, profile={profile}, build_type={build_type})")
 
@@ -197,7 +198,7 @@ def do_bundle(context: AppContext) -> None:
     ignore_dirs = context.manifest.ignore_dirs
 
     if context.options.source_only_bundle:
-        ordered_projects = context.manifest.resolve_order(target, build_only=False)
+        ordered_projects = context.manifest.resolve_order(target, build_only=False, expand_runtime_deps=True)
         src_dirs = [context.paths.workspace_dir / "ass"]
         for proj in ordered_projects:
             pdir = context.paths.workspace_dir / get_project_dirname(proj.name)
