@@ -127,14 +127,26 @@ def git_check_rev_mismatch(proj_dir: Path, expected_rev: str) -> None:
         )
 
 
+def git_exact_tag(proj_dir: Path) -> str:
+    """Return exact git tag pointing at HEAD if any, else empty string."""
+    if not (proj_dir / ".git").exists():
+        return ""
+    try:
+        return run_cmd(proj_dir, ["git", "describe", "--tags", "--exact-match"], capture=True).strip()
+    except subprocess.CalledProcessError:
+        return ""
+
+
 def format_ball_filename(
     proj: ProjectConfig,
     os_pretty: str,
     build_type: str,
     kind: str,
+    *,
+    rev_override: str | None = None,
 ) -> str:
     rel = proj.ball_pattern.format(
-        rev=proj.rev,
+        rev=rev_override or proj.rev,
         project=proj.name,
         pkg_rev=proj.pkg_rev,
         os_pretty=os_pretty,

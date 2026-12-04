@@ -32,6 +32,7 @@ from .utils import (
     get_project_dirname,
     git_check_rev_mismatch,
     git_clone,
+    git_exact_tag,
     git_safe_checkout_and_pull,
     try_download_and_extract_archive,
 )
@@ -200,7 +201,9 @@ def do_bundle(context: AppContext) -> None:
             if target in context.manifest.projects
             else next(iter(context.manifest.projects.values()))
         )
-        artifact_name = format_ball_filename(ref_proj, "any", "any", "sources")
+        ref_dir = context.paths.workspace_dir / ("ass" if target == "all" else get_project_dirname(ref_proj.name))
+        effective_rev = git_exact_tag(ref_dir) or ref_proj.rev
+        artifact_name = format_ball_filename(ref_proj, "any", "any", "sources", rev_override=effective_rev)
         if target == "all":
             artifact_name = artifact_name.replace(f"ass-{ref_proj.name}-", "ass-all-")
 
@@ -244,10 +247,12 @@ def do_bundle(context: AppContext) -> None:
                 f"Did you run 'manage.py install {target} --profile={profile}' first?"
             )
 
+        ref_dir = context.paths.workspace_dir / get_project_dirname(ref_proj.name)
+        effective_rev = git_exact_tag(ref_dir) or ref_proj.rev
         is_noarch = ref_proj.type == "assets"
         ball_os = "any" if is_noarch else context.host.pretty
         ball_bt = "any" if is_noarch else build_type
-        artifact_name = format_ball_filename(ref_proj, ball_os, ball_bt, "portable")
+        artifact_name = format_ball_filename(ref_proj, ball_os, ball_bt, "portable", rev_override=effective_rev)
         out_dir = context.paths.artifacts_dir / artifact_name
         default_fmt = "zip" if (is_noarch or context.host.sys_platform == "win32") else "tar.xz"
         fmt = getattr(context.options, "format", None) or default_fmt
