@@ -42,7 +42,10 @@ jobs:
 
       - name: bundle sources
         working-directory: ass
-        run: python3 ./manage.py bundle all --profile=ci --source-only-bundle | grep "^ARTIFACT=" >> "$GITHUB_ENV"
+        run: |
+          FMT_ARGS="--format dir"
+          if [ "${{ github.ref_type }}" = "tag" ]; then FMT_ARGS=""; fi
+          python3 ./manage.py bundle all --profile=ci --source-only-bundle $FMT_ARGS | grep "^ARTIFACT=" >> "$GITHUB_ENV"
 
       - name: upload sourceball
         uses: actions/upload-artifact@v7
