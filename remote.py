@@ -133,11 +133,13 @@ def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
     - Windows (win32): clean remote source dirs then stream tar.gz over SSH
     """
     if host.os_name == "win32":
+        ws_q = shlex.quote(host.workspace)
         _ssh_run(
             host,
-            f"mkdir -p {shlex.quote(host.workspace)} && "
-            f"/usr/bin/find {shlex.quote(host.workspace)} -mindepth 1 -maxdepth 1 "
-            f"! -name 'build-win' ! -name 'installs' ! -name 'artifacts' ! -name 'prebuilts' -exec rm -rf {{}} +",
+            f"mkdir -p {ws_q} && "
+            f"for d in {ws_q}/ass {ws_q}/ass-*; do "
+            f"[ -d \"$d\" ] && /usr/bin/find \"$d\" -mindepth 1 -maxdepth 1 "
+            f"! -name 'build-win' ! -name 'downloads' ! -name '.git' -exec rm -rf {{}} +; done",
         )
         tar_cmd = ["tar", "-czf", "-"]
         for excl in cfg.sync_excludes:
@@ -183,10 +185,13 @@ def run_manage_via_gui_runner(
     if timeout_sec <= 0:
         raise ValueError("--timeout must be a positive integer when using --gui.")
 
+    req_env = {"BUILD_TYPE": build_type}
+    if logger.isEnabledFor(logging.INFO):
+        req_env["VERBOSE"] = "1"
     payload = json.dumps({
         "args": manage_args,
         "timeout_sec": timeout_sec,
-        "env": {"BUILD_TYPE": build_type},
+        "env": req_env,
     })
     client_py = (
         "import json, socket, sys; "
@@ -220,6 +225,8 @@ def run_manage(
     timeout_sec: int | None = None,
 ) -> None:
     manage_args = [action, project, f"--profile={profile}", *extra_args]
+    if logger.isEnabledFor(logging.INFO) and "-v" not in manage_args and "--verbose" not in manage_args:
+        manage_args.append("-v")
     if action == "test" and not host.has_gpu and not use_gui and "--without-gpu" not in extra_args:
         manage_args.append("--without-gpu")
     if use_gui:
@@ -238,6 +245,19 @@ def run_manage(
 def fetch_artifacts(host: RemoteHost) -> None:
     local_artifacts = WORKSPACE_DIR / "artifacts"
     local_artifacts.mkdir(parents=True, exist_ok=True)
+    if host.os_name == "win32":
+        bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
+        remote_tar = f'{bash_exe} -c "tar -czf - -C {host.workspace}/artifacts ."'
+        logger.info(f"[{host.name}] $ ssh {host.ssh} {remote_tar} | tar -xzf - -C {local_artifacts}")
+        p1 = subprocess.Popen(["ssh", host.ssh, remote_tar], stdout=subprocess.PIPE)
+        p2 = subprocess.Popen(["tar", "-xzf", "-", "-C", str(local_artifacts)], stdin=p1.stdout)
+        if p1.stdout:
+            p1.stdout.close()
+        rc2 = p2.wait()
+        rc1 = p1.wait()
+        if rc1 != 0 or rc2 != 0:
+            raise RuntimeError(f"tar-over-ssh fetch failed (ssh={rc1}, tar={rc2})")
+        return
     cmd = ["rsync", "-az", f"{host.ssh}:{host.workspace}/artifacts/", f"{local_artifacts}/"]
     logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
     subprocess.run(cmd, check=True)
@@ -432,8 +452,10 @@ def main() -> None:
             if is_clean:
                 run_manage(h, "clean", args.project, profile, btype, [])
                 _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/installs {shlex.quote(h.workspace)}/artifacts")
-            for act in ("configure", "make", "test", "install", "bundle"):
+            for act in ("setup", "configure", "make", "test", "install"):
                 run_manage(h, act, args.project, profile, btype, [])
+            _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/artifacts")
+            run_manage(h, "bundle", args.project, profile, btype, [])
             if args.fetch:
                 fetch_artifacts(h)
 
