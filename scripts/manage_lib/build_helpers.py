@@ -32,6 +32,18 @@ from .xcode_gen import generate_xcode_project
 logger = logging.getLogger(__name__)
 
 
+def find_bash() -> str | None:
+    """Locate bash, preferring Git Bash over the Windows WSL System32\\bash.exe stub on win32."""
+    if sys.platform == "win32":
+        for cand in (
+            Path(r"C:\Program Files\Git\bin\bash.exe"),
+            Path(r"C:\Program Files\Git\usr\bin\bash.exe"),
+        ):
+            if cand.is_file():
+                return str(cand)
+    return shutil.which("bash")
+
+
 def find_msbuild() -> str | None:
     """Locate MSBuild.exe via PATH or Visual Studio's vswhere.exe."""
     found = shutil.which("msbuild")
