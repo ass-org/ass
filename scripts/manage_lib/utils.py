@@ -35,14 +35,24 @@ from .model import OSInfo, ProjectConfig
 logger = logging.getLogger(__name__)
 
 
+def _detect_arch() -> str:
+    m = platform.machine().lower()
+    if m in ("x86_64", "amd64", "x64"):
+        return "x64"
+    if m in ("arm64", "aarch64"):
+        return "arm64"
+    return m or "unknown"
+
+
 def detect_os() -> OSInfo:
+    arch = _detect_arch()
     if sys.platform == "win32":
         ver = platform.release()
-        return OSInfo(sys_platform="win32", pretty=f"windows{ver}", ver=ver, variant=None)
+        return OSInfo(sys_platform="win32", pretty=f"windows-{arch}", ver=ver, variant=None)
 
     if sys.platform == "darwin":
         ver = platform.mac_ver()[0]
-        return OSInfo(sys_platform="darwin", pretty=f"macos{ver}", ver=ver, variant=None)
+        return OSInfo(sys_platform="darwin", pretty=f"macos-{arch}", ver=ver, variant=None)
 
     if sys.platform == "linux":
         try:
@@ -51,12 +61,12 @@ def detect_os() -> OSInfo:
             osr = {}
         distro = osr.get("ID", "linux")
         ver = osr.get("VERSION_ID", "")
-        pretty = f"{distro}{ver}"
         variant = osr.get("VARIANT")
-        sys_plat = "steamrt" if distro == "steamrt" else "linux"
-        return OSInfo(sys_platform=sys_plat, pretty=pretty, ver=ver, variant=variant)
+        if distro == "steamrt":
+            return OSInfo(sys_platform="steamrt", pretty=f"steamrt{ver}-{arch}", ver=ver, variant=variant)
+        return OSInfo(sys_platform="linux", pretty=f"linux-{arch}", ver=ver, variant=variant)
 
-    return OSInfo(sys_platform=sys.platform, pretty=sys.platform, ver="", variant=None)
+    return OSInfo(sys_platform=sys.platform, pretty=f"{sys.platform}-{arch}", ver="", variant=None)
 
 
 def get_project_dirname(project_name: str) -> str:
