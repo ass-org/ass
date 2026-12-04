@@ -17,6 +17,7 @@
 import logging
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -31,10 +32,39 @@ from .xcode_gen import generate_xcode_project
 logger = logging.getLogger(__name__)
 
 
+def find_msbuild() -> str | None:
+    """Locate MSBuild.exe via PATH or Visual Studio's vswhere.exe."""
+    found = shutil.which("msbuild")
+    if found:
+        return found
+    vswhere = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
+    if vswhere.is_file():
+        try:
+            res = subprocess.run(
+                [
+                    str(vswhere),
+                    "-latest",
+                    "-products", "*",
+                    "-requires", "Microsoft.Component.MSBuild",
+                    "-find", r"MSBuild\**\Bin\MSBuild.exe",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            for line in res.stdout.splitlines():
+                line = line.strip()
+                if line and Path(line).is_file():
+                    return line
+        except (subprocess.CalledProcessError, OSError):
+            pass
+    return None
+
+
 def require_tools(proj_name: str, tools: list[str]) -> None:
     missing = []
     for tool in tools:
-        found = shutil.which(tool)
+        found = find_msbuild() if tool == "msbuild" else shutil.which(tool)
         if found:
             logger.info(f"[{proj_name}] {tool} found: {found}")
         else:
@@ -234,7 +264,8 @@ def make_native_project(context: AppContext, proj: ProjectConfig, proj_dir: Path
         run_cmd(proj_dir, cmd)
     elif plat == "win32":
         sln = proj_dir / "build-win" / f"{get_project_dirname(proj.name)}.sln"
-        cmd = ["msbuild", sln, f"/p:Configuration={btype}", "/p:Platform=x64"]
+        msbuild = find_msbuild() or "msbuild"
+        cmd = [msbuild, sln, f"/p:Configuration={btype}", "/p:Platform=x64"]
         if jobs:
             cmd += [f"/m:{jobs}"]
         run_cmd(proj_dir, cmd)
