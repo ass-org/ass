@@ -14,7 +14,7 @@
 
 [defaults]
 # Extra paths excluded during one-way sync (in addition to manifest ignore_dirs)
-sync_excludes = [".git", "__pycache__", "build-lin", "build-mac", "build-win", "artifacts", "installs", "prebuilts", "downloads"]
+sync_excludes = [".git", "__pycache__", "build", "build-lin", "build-mac", "build-win", "build-steamrt4", "artifacts", "installs", "prebuilts", "downloads", "dist"]
 default_profile = "core-dev"
 default_build_type = "Debug"
 

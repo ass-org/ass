@@ -46,6 +46,7 @@ rev = "v0.5.1"
 distributable = false
 depends_on = [
   { name = "sdk", kind = "binary" },
+  { name = "sdl", kind = "binary" },
   { name = "desktop", kind = "runtime" },
 ]
 

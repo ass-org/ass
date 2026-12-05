@@ -176,12 +176,18 @@ def download_file(url: str, dest: Path, *, sha256: str = "") -> None:
         logger.info(f"Cached: {dest.name}")
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dest = dest.parent / f"unverified-{dest.name}"
     logger.info(f"Downloading {url} -> {dest.name}")
-    if shutil.which("curl"):
-        subprocess.run(["curl", "-fsSL", "-o", str(dest), url], check=True)
-    else:
-        urllib.request.urlretrieve(url, dest)
-    verify_sha256(dest, sha256)
+    try:
+        if shutil.which("curl"):
+            subprocess.run(["curl", "-fsSL", "-o", str(tmp_dest), url], check=True)
+        else:
+            urllib.request.urlretrieve(url, tmp_dest)
+        verify_sha256(tmp_dest, sha256)
+        tmp_dest.replace(dest)
+    except BaseException:
+        tmp_dest.unlink(missing_ok=True)
+        raise
 
 
 def try_download_and_extract_archive(url: str, dest_dir: Path) -> bool:

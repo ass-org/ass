@@ -5,6 +5,10 @@
 
 [sdl3_shadercross]
 projects = ["desktop"]
+project_home = "https://github.com/libsdl-org/SDL_shadercross"
 linux_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-linux-x64.zip"
+linux_sha256 = "1a205cad22705a69d0911e200a837c8bdc155838bf71940ac74b270de9224b57"
 darwin_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-macos-arm64.zip"
+darwin_sha256 = "b44f8c878672ebfe41c5663e3284f81b5e44d05182f50e5f6f41056e6285fc2d"
 win32_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-windows-x64.zip"
+win32_sha256 = "8ab0aae3bc120513d0e2ba8399f04033603345dc2693af182a9bb907fa8a9cd5"
