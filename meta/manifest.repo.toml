@@ -3,7 +3,7 @@ ball_base = "https://ass-project.org/pub/dist"
 ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}"
 repo_base = "https://ass-project.org/cgit"
 pkg_rev = "1"
-ignore_dirs = [".git", "__pycache__", "build-lin", "build-mac", "build-win", "artifacts", "prebuilts", "installs"]
+ignore_dirs = [".git", "__pycache__", "build", "build-lin", "build-mac", "build-win", "downloads", "artifacts", "prebuilts", "installs"]
 
 [projects.sdl]
 type = "lib"
