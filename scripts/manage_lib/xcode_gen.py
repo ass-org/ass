@@ -121,11 +121,13 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
         t_dbg_id = _xcode_id(f"CFG:tgt:Debug:{proj_name}:{tname}")
         t_rel_id = _xcode_id(f"CFG:tgt:RelWithDebInfo:{proj_name}:{tname}")
 
+        exec_prefix = 'lib' if kind in ("shared_lib", "static_lib") else ''
         for cid, cname, opt in ((t_dbg_id, "Debug", "0"), (t_rel_id, "RelWithDebInfo", "s")):
             config_blocks.append(
                 f"\t\t{cid} /* {cname} */ = {{\n"
                 f"\t\t\tisa = XCBuildConfiguration;\n"
                 f"\t\t\tbuildSettings = {{\n"
+                f'\t\t\t\tEXECUTABLE_PREFIX = "{exec_prefix}";\n'
                 f'\t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n'
                 f'\t\t\t\tHEADER_SEARCH_PATHS = ({inc_flags});\n'
                 f'\t\t\t\tFRAMEWORK_SEARCH_PATHS = ({fw_dirs});\n'
