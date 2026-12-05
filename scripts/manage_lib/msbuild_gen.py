@@ -120,6 +120,14 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
             if link_lines:
                 link_block = "    <Link>\n" + "\n".join(link_lines) + "\n    </Link>\n"
 
+            rc_block = ""
+            if rc_items:
+                rc_block = (
+                    "    <ResourceCompile>\n"
+                    f"      <AdditionalIncludeDirectories>{inc_dirs};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n"
+                    "    </ResourceCompile>\n"
+                )
+
             return (
                 f"  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='{cfg_name}|x64'\">\n"
                 f"    <ClCompile>\n"
@@ -132,6 +140,7 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
                 f"      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>\n"
                 f"      <WarningLevel>Level3</WarningLevel>\n"
                 f"    </ClCompile>\n"
+                f"{rc_block}"
                 f"{link_block}"
                 f"  </ItemDefinitionGroup>\n"
             )

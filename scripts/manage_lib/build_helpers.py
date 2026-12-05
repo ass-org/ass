@@ -75,10 +75,52 @@ def find_msbuild() -> str | None:
     return None
 
 
+def find_cmake() -> str | None:
+    """Locate cmake via PATH, Visual Studio's bundled CMake (vswhere), or standard Windows install paths."""
+    found = shutil.which("cmake")
+    if found:
+        return found
+    if sys.platform == "win32":
+        vswhere = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
+        if vswhere.is_file():
+            try:
+                res = subprocess.run(
+                    [
+                        str(vswhere),
+                        "-latest",
+                        "-products", "*",
+                        "-find", r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                for line in res.stdout.splitlines():
+                    line = line.strip()
+                    if line and Path(line).is_file():
+                        return line
+            except (subprocess.CalledProcessError, OSError):
+                pass
+        for cand in (
+            Path(r"C:\Program Files\CMake\bin\cmake.exe"),
+            Path(r"C:\Program Files (x86)\CMake\bin\cmake.exe"),
+        ):
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
 def require_tools(proj_name: str, tools: list[str]) -> None:
     missing = []
     for tool in tools:
-        found = find_msbuild() if tool == "msbuild" else shutil.which(tool)
+        if tool == "msbuild":
+            found = find_msbuild()
+        elif tool == "cmake":
+            found = find_cmake()
+        elif tool == "bash":
+            found = find_bash()
+        else:
+            found = shutil.which(tool)
         if found:
             logger.info(f"[{proj_name}] {tool} found: {found}")
         else:

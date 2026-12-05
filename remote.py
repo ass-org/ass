@@ -17,6 +17,7 @@
 
 import argparse
 import concurrent.futures
+import fnmatch
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -128,11 +130,25 @@ def _ssh_run(host: RemoteHost, remote_cmd: str, *, check: bool = True) -> int:
     return res.returncode
 
 
+def _is_sync_excluded(rel_posix: str, name: str, excludes: list[str]) -> bool:
+    for pat in excludes:
+        norm = pat.strip("/")
+        if not norm:
+            continue
+        if "/" in norm:
+            if rel_posix == norm or fnmatch.fnmatch(rel_posix, norm):
+                return True
+        else:
+            if name == norm or fnmatch.fnmatch(name, norm):
+                return True
+    return False
+
+
 def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
     """
     Strictly ONE-WAY sync from local WORKSPACE_DIR to host.workspace:
     - Linux/macOS: rsync -az --delete
-    - Windows (win32): clean remote source dirs then stream tar.gz over SSH
+    - Windows (win32): clean remote source dirs then stream symlink-free tar.gz over SSH
     """
     if host.os_name == "win32":
         ws_q = shlex.quote(host.workspace)
@@ -140,24 +156,51 @@ def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
             host,
             f"mkdir -p {ws_q} && "
             f"for d in {ws_q}/ass {ws_q}/ass-*; do "
-            f"[ -d \"$d\" ] && /usr/bin/find \"$d\" -mindepth 1 -maxdepth 1 "
-            f"! -name 'build-win' ! -name 'downloads' ! -name '.git' -exec rm -rf {{}} +; done",
+            f"if [ -d \"$d\" ]; then /usr/bin/find \"$d\" -mindepth 1 -maxdepth 1 "
+            f"! -name 'build-win' ! -name 'downloads' ! -name '.git' -exec rm -rf {{}} +; fi; done",
         )
-        tar_cmd = ["tar", "-czf", "-"]
-        for excl in cfg.sync_excludes:
-            tar_cmd += ["--exclude", excl]
-        tar_cmd += ["-C", str(WORKSPACE_DIR), "."]
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
         extract_cmd = f'{bash_exe} -c "tar -xzf - -C {host.workspace}"'
-        logger.info(f"[{host.name}] $ {shlex.join(tar_cmd)} | ssh {host.ssh} {extract_cmd}")
-        p1 = subprocess.Popen(tar_cmd, stdout=subprocess.PIPE)
-        p2 = subprocess.Popen(["ssh", host.ssh, extract_cmd], stdin=p1.stdout)
-        if p1.stdout:
-            p1.stdout.close()
+        logger.info(f"[{host.name}] $ <tarfile stream (no symlinks)> | ssh {host.ssh} {extract_cmd}")
+        p2 = subprocess.Popen(["ssh", host.ssh, extract_cmd], stdin=subprocess.PIPE)
+        skipped_symlinks = 0
+        try:
+            assert p2.stdin is not None
+            with tarfile.open(fileobj=p2.stdin, mode="w|gz") as tf:
+                for dirpath, dirnames, filenames in os.walk(WORKSPACE_DIR, followlinks=False):
+                    dp = Path(dirpath)
+                    rel_dir = dp.relative_to(WORKSPACE_DIR)
+                    kept_dirs: list[str] = []
+                    for d in sorted(dirnames):
+                        full_d = dp / d
+                        rel_d = (rel_dir / d).as_posix() if rel_dir != Path(".") else d
+                        if full_d.is_symlink():
+                            skipped_symlinks += 1
+                            continue
+                        if _is_sync_excluded(rel_d, d, cfg.sync_excludes):
+                            continue
+                        kept_dirs.append(d)
+                    dirnames[:] = kept_dirs
+                    for f in sorted(filenames):
+                        full_f = dp / f
+                        rel_f = (rel_dir / f).as_posix() if rel_dir != Path(".") else f
+                        if full_f.is_symlink():
+                            skipped_symlinks += 1
+                            continue
+                        if _is_sync_excluded(rel_f, f, cfg.sync_excludes):
+                            continue
+                        tf.add(full_f, arcname=rel_f, recursive=False)
+            p2.stdin.close()
+        except Exception:
+            if p2.stdin:
+                p2.stdin.close()
+            p2.wait()
+            raise
         rc2 = p2.wait()
-        rc1 = p1.wait()
-        if rc1 != 0 or rc2 != 0:
-            raise RuntimeError(f"tar-over-ssh sync failed (tar={rc1}, ssh={rc2})")
+        if skipped_symlinks:
+            logger.info(f"[{host.name}] Skipped {skipped_symlinks} symlink(s) during win32 sync.")
+        if rc2 != 0:
+            raise RuntimeError(f"tar-over-ssh sync failed (ssh={rc2})")
         return
 
     _ssh_run(host, f"mkdir -p {shlex.quote(host.workspace)}")
