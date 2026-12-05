@@ -22,6 +22,7 @@ from .build_helpers import get_project_install_dir
 from .dispatch import dispatch_build_to_projects, dispatch_to_projects, should_use_prebuilt
 from .externals import setup_externals
 from .model import AppContext
+from .third_party import setup_third_party
 from .tree import list_like_find
 from .utils import (
     copy_dirs_with_excludes,
@@ -146,6 +147,11 @@ def do_setup(context: AppContext) -> None:
 
         logger.info(f"[{proj.name}] Cloning into {proj_dir} (rev={proj.rev})")
         git_clone(context.paths.workspace_dir, proj.repo_base, proj.name, proj.rev)
+
+    for proj in ordered_projects:
+        proj_dir = context.paths.workspace_dir / get_project_dirname(proj.name)
+        if proj_dir.is_dir():
+            setup_third_party(context, proj_dir)
 
     if getattr(context.options, "repos_only", False):
         logger.info("[ass] --repos-only active: skipping external and per-project asset downloads.")
