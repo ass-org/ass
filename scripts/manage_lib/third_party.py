@@ -94,7 +94,7 @@ def _extract_archive(archive: Path, out_dir: Path, patterns: list[str]) -> None:
                 continue
             dst = out_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, dst, follow_symlinks=False)
+            shutil.copyfile(item, dst, follow_symlinks=False)
             copied += 1
         if copied == 0:
             raise RuntimeError(f"No files matched extract patterns {patterns!r} in {archive.name}")
