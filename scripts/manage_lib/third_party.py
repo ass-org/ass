@@ -40,6 +40,8 @@ def _compute_stamp(proj_dir: Path, cfg: dict[str, Any]) -> str:
     h = hashlib.sha256()
     h.update(f"version={cfg.get('version', '')}\n".encode("utf-8"))
     h.update(f"sha256={cfg.get('sha256', '').lower()}\n".encode("utf-8"))
+    if cfg.get("filename"):
+        h.update(f"filename={cfg['filename']}\n".encode("utf-8"))
     for pat in cfg.get("extract", []):
         h.update(f"extract={pat}\n".encode("utf-8"))
     for rel_patch in cfg.get("patches", []):
@@ -140,7 +142,12 @@ def setup_third_party(context: AppContext, proj_dir: Path, manifest_rel: str = "
         dest_dir.parent.mkdir(parents=True, exist_ok=True)
         stage_dir = Path(tempfile.mkdtemp(prefix=f".staging-{name}-", dir=dest_dir.parent))
         try:
-            _extract_archive(archive, stage_dir, cfg.get("extract", []))
+            if cfg.get("filename"):
+                dst_file = stage_dir / cfg["filename"]
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(archive, dst_file)
+            else:
+                _extract_archive(archive, stage_dir, cfg.get("extract", []))
 
             for rel_patch in cfg.get("patches", []):
                 patch_abs = (proj_dir / rel_patch).resolve()
