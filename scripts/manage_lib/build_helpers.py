@@ -172,7 +172,7 @@ def configure_native_project(
     if plat in ("linux", "steamrt"):
         bdir = meson_build_dir(proj_dir, context.options.build_type)
         mtype = _meson_buildtype(context.options.build_type)
-        if context.options.profile == "distro":
+        if context.options.dist == "distro":
             cli_prefix = getattr(context.options, "install_prefix", None)
             prefix = cli_prefix or os.getenv("PREFIX", "").strip() or "/usr"
         else:
@@ -242,14 +242,14 @@ def find_built_artifact(context: AppContext, proj_dir: Path, name: str, kind: st
 
 def install_distro_project(context: AppContext, proj: ProjectConfig, proj_dir: Path) -> bool:
     """
-    When --profile=distro is active on Linux, delegate installation to `meson install`
+    When --dist=distro is active on Linux, delegate installation to `meson install`
     so standard FHS paths (bin/, lib/<multiarch>/, include/, share/) and DESTDIR are honored.
-    Returns True if handled as a distro install, False for portable layout.
+    Returns True if handled as a distro install, False for portable/installer layout.
     """
-    if context.options.profile != "distro":
+    if context.options.dist != "distro":
         return False
     if not proj.distributable:
-        logger.info(f"[{proj.name}] Skipping non-distributable project in distro profile.")
+        logger.info(f"[{proj.name}] Skipping non-distributable project in distro mode.")
         return True
     bdir = meson_build_dir(proj_dir, context.options.build_type)
     run_cmd(proj_dir, ["meson", "install", "-C", bdir])

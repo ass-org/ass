@@ -37,7 +37,7 @@ def external_pkgconfig_paths(context: AppContext) -> list[Path]:
         context.paths.prebuilts_dir / "ass-sdl",
         context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
     ]
-    if context.options.profile != "distro":
+    if context.options.dist != "distro":
         roots += [
             external_os_dir(context),
             context.paths.installs_dir / "ass-ffmpeg",
@@ -67,10 +67,10 @@ def _setup_zip_external(name: str, url: str, dest_dir: Path, dl_dir: Path, sha25
 def setup_externals(context: AppContext) -> None:
     """
     Download and extract shared prebuilt external libraries into prebuilts/external/<os>/.
-    Skipped unconditionally in --profile=distro (system pkg-config libraries are used).
+    Skipped unconditionally in --dist=distro (system pkg-config libraries are used).
     """
-    if context.options.profile == "distro":
-        logger.info("[externals] Distro profile active: using system libraries unconditionally.")
+    if context.options.dist == "distro":
+        logger.info("[externals] Distro mode active: using system libraries unconditionally.")
         return
 
     ext_toml = context.options.manifest_dir / "externals.toml"

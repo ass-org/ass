@@ -89,12 +89,12 @@ def do_doctor(context: AppContext) -> None:
 
 def do_setup(context: AppContext) -> None:
     target = context.options.project
-    profile = context.options.profile
+    dist = context.options.dist
     build_type = context.options.build_type
-    expand_rt = context.options.from_source or profile in ("core-dev", "distro")
+    expand_rt = context.options.from_source or dist == "distro"
     ordered_projects = context.manifest.resolve_order(target, build_only=False, expand_runtime_deps=expand_rt)
 
-    logger.info(f"[ass] Workspace setup (project={target}, profile={profile}, build_type={build_type})")
+    logger.info(f"[ass] Workspace setup (project={target}, dist={dist}, build_type={build_type})")
 
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
@@ -200,7 +200,8 @@ def do_clean(context: AppContext) -> None:
 def do_bundle(context: AppContext) -> None:
     target = context.options.project
     build_type = context.options.build_type
-    profile = context.options.profile
+    dist = context.options.dist
+    overwrite = bool(getattr(context.options, "overwrite", False))
     ignore_dirs = context.manifest.ignore_dirs
 
     if context.options.source_only_bundle:
@@ -224,7 +225,7 @@ def do_bundle(context: AppContext) -> None:
         out_dir = context.paths.artifacts_dir / artifact_name
         fmt = getattr(context.options, "format", None) or "tar.xz"
         if fmt == "dir":
-            ensure_artifact_destination(out_dir, profile)
+            ensure_artifact_destination(out_dir, overwrite=overwrite)
             out_dir.mkdir(parents=True, exist_ok=True)
             copy_dirs_with_excludes(src_dirs, ignore_dirs, out_dir)
             print(f"ARTIFACT={artifact_name}")
@@ -232,8 +233,8 @@ def do_bundle(context: AppContext) -> None:
             ext = ".tar.xz" if fmt == "tar.xz" else ".zip"
             artifact_archive = artifact_name + ext
             out_archive = context.paths.artifacts_dir / artifact_archive
-            ensure_artifact_destination(out_archive, profile)
-            ensure_artifact_destination(out_dir, profile)
+            ensure_artifact_destination(out_archive, overwrite=overwrite)
+            ensure_artifact_destination(out_dir, overwrite=overwrite)
             out_dir.mkdir(parents=True, exist_ok=True)
             copy_dirs_with_excludes(src_dirs, ignore_dirs, out_dir)
             if fmt == "tar.xz":
@@ -258,7 +259,7 @@ def do_bundle(context: AppContext) -> None:
         if not install_src.is_dir():
             raise FileNotFoundError(
                 f"[{ref_proj.name}] Install directory not found: {install_src}. "
-                f"Did you run 'manage.py install {target} --profile={profile}' first?"
+                f"Did you run 'manage.py install {target} --dist={dist}' first?"
             )
 
         ref_dir = context.paths.workspace_dir / get_project_dirname(ref_proj.name)
@@ -266,20 +267,20 @@ def do_bundle(context: AppContext) -> None:
         is_noarch = ref_proj.type == "assets"
         ball_os = "any" if is_noarch else context.host.pretty
         ball_bt = "any" if is_noarch else build_type
-        artifact_name = format_ball_filename(ref_proj, ball_os, ball_bt, "portable", rev_override=effective_rev)
+        artifact_name = format_ball_filename(ref_proj, ball_os, ball_bt, dist, rev_override=effective_rev)
         out_dir = context.paths.artifacts_dir / artifact_name
         default_fmt = "zip" if (is_noarch or context.host.sys_platform == "win32") else "tar.xz"
         fmt = getattr(context.options, "format", None) or default_fmt
         if fmt == "dir":
-            ensure_artifact_destination(out_dir, profile)
+            ensure_artifact_destination(out_dir, overwrite=overwrite)
             shutil.copytree(install_src, out_dir, symlinks=True)
             print(f"ARTIFACT={artifact_name}")
         else:
             ext = ".tar.xz" if fmt == "tar.xz" else ".zip"
             artifact_archive = artifact_name + ext
             out_archive = context.paths.artifacts_dir / artifact_archive
-            ensure_artifact_destination(out_archive, profile)
-            ensure_artifact_destination(out_dir, profile)
+            ensure_artifact_destination(out_archive, overwrite=overwrite)
+            ensure_artifact_destination(out_dir, overwrite=overwrite)
             shutil.copytree(install_src, out_dir, symlinks=True)
             if fmt == "tar.xz":
                 create_tar_xz_archive(out_dir, out_archive, ignore_dirs=ignore_dirs)

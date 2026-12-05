@@ -30,19 +30,19 @@ jobs:
 
       - name: doctor
         working-directory: ass
-        run: python3 ./manage.py doctor all --profile=ci --skip-build-checks
+        run: python3 ./manage.py doctor all --dist=portable --skip-build-checks
 
       - name: setup
         working-directory: ass
-        run: python3 ./manage.py setup all --profile=ci --from-source --repos-only
+        run: python3 ./manage.py setup all --dist=portable --from-source --repos-only
 
       - name: tree
         working-directory: ass
-        run: python3 ./manage.py tree all --profile=ci
+        run: python3 ./manage.py tree all --dist=portable
 
       - name: bundle sources
         working-directory: ass
-        run: python3 ./manage.py bundle all --profile=ci --source-only-bundle | grep "^ARTIFACT=" >> "$GITHUB_ENV"
+        run: python3 ./manage.py bundle all --dist=portable --source-only-bundle | grep "^ARTIFACT=" >> "$GITHUB_ENV"
 
       - name: upload sourceball
         uses: actions/upload-artifact@v7

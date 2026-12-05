@@ -295,17 +295,26 @@ def create_tar_xz_archive(src_dir: Path, out_tar_xz: Path, ignore_dirs: set[str]
                 tf.add(fpath, arcname=arcname, recursive=False)
 
 
-def ensure_artifact_destination(target_path: Path, profile: str) -> None:
+def ensure_artifact_destination(target_path: Path, *, overwrite: bool = False) -> None:
     """
     Guard against overwriting an existing artifact directory or archive.
-    - In CI profile or non-interactive terminals: fail immediately without prompting.
+    - When overwrite=True: remove existing artifact unconditionally.
+    - In CI or non-interactive terminals without overwrite=True: fail immediately without prompting.
     - In interactive mode: ask user to [d]elete or [c]ancel (default: cancel).
     """
     if not target_path.exists():
         return
 
-    if profile == "ci" or not sys.stdin.isatty():
-        logger.error(f"Artifact already exists: {target_path} (refusing to overwrite in non-interactive/CI mode)")
+    if overwrite:
+        if target_path.is_dir():
+            shutil.rmtree(target_path)
+        else:
+            target_path.unlink()
+        logger.info(f"Removed existing artifact (--overwrite): {target_path}")
+        return
+
+    if os.getenv("CI") or not sys.stdin.isatty():
+        logger.error(f"Artifact already exists: {target_path} (pass --overwrite to replace in non-interactive/CI mode)")
         sys.exit(1)
 
     try:

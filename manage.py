@@ -47,10 +47,17 @@ from manage_lib.manifest import load_manifest
 from manage_lib.model import AppContext, WorkspacePaths
 from manage_lib.utils import detect_os
 
-PROFILES = ["contributor", "modder", "core-dev", "ci", "distro"]
+DISTS = ["portable", "installer", "distro"]
+BUILD_TYPES = ["Debug", "RelWithDebInfo"]
 
 
-def _add_common_action_args(subparser: argparse.ArgumentParser, default_project: str = "desktop") -> None:
+def _add_common_action_args(
+    subparser: argparse.ArgumentParser,
+    default_project: str = "desktop",
+    *,
+    with_from_source: bool = False,
+    with_build_type: bool = False,
+) -> None:
     subparser.add_argument(
         "project",
         nargs="?",
@@ -58,16 +65,25 @@ def _add_common_action_args(subparser: argparse.ArgumentParser, default_project:
         help=f"Target project name from manifest or 'all' (default: {default_project})",
     )
     subparser.add_argument(
-        "--profile",
-        choices=PROFILES,
-        default="contributor",
-        help="Execution profile (default: %(default)s)",
+        "--dist",
+        choices=DISTS,
+        default="portable",
+        help="Distribution layout/packaging mode (default: %(default)s)",
     )
-    subparser.add_argument(
-        "--from-source",
-        action="store_true",
-        help="Ignore prebuilt archives and build all dependencies from source",
-    )
+    if with_from_source:
+        subparser.add_argument(
+            "--from-source",
+            action="store_true",
+            default=False,
+            help="Ignore prebuilt archives and build all dependencies from source",
+        )
+    if with_build_type:
+        subparser.add_argument(
+            "--build-type",
+            choices=BUILD_TYPES,
+            default=None,
+            help="Build configuration (default: $BUILD_TYPE or Debug)",
+        )
     subparser.add_argument(
         "-v",
         "--verbose",
@@ -89,14 +105,13 @@ def main() -> None:
         description="Orchestrates source-tree setup, native builds, tests, and bundling for ASS.",
         epilog=f"""
   Usage:
-    {prog} <action> <project> --profile=<profile> [options]
+    {prog} <action> <project> [--dist=portable|installer|distro] [options]
 
   Examples:
     {prog} doctor
-    {prog} setup desktop --profile=contributor
-    {prog} setup mod-skel-source --profile=modder
-    {prog} setup all --profile=core-dev
-    {prog} build desktop --profile=ci
+    {prog} setup desktop
+    {prog} setup all --from-source
+    {prog} build desktop --dist=distro
     {prog} bundle all --source-only-bundle
 
   Recognized environment variables:
@@ -120,7 +135,7 @@ def main() -> None:
     p_doctor.set_defaults(func=do_doctor)
 
     p_setup = action_subparsers.add_parser("setup", help="Prepare workspace (prebuilts / git clones)")
-    _add_common_action_args(p_setup, default_project="desktop")
+    _add_common_action_args(p_setup, default_project="desktop", with_from_source=True, with_build_type=True)
     p_setup.add_argument(
         "--sync",
         action="store_true",
@@ -146,7 +161,7 @@ def main() -> None:
     p_clean.set_defaults(func=do_clean)
 
     p_build = action_subparsers.add_parser("build", help="Configure and compile targets in dependency order")
-    _add_common_action_args(p_build, default_project="desktop")
+    _add_common_action_args(p_build, default_project="desktop", with_from_source=True, with_build_type=True)
     p_build.add_argument("-j", "--jobs", type=int, help="Number of parallel build jobs")
     p_build.add_argument(
         "--configure-only",
@@ -157,22 +172,23 @@ def main() -> None:
     p_build.set_defaults(func=do_build)
 
     p_test = action_subparsers.add_parser("test", help="Run test suites")
-    _add_common_action_args(p_test, default_project="desktop")
+    _add_common_action_args(p_test, default_project="desktop", with_build_type=True)
     p_test.add_argument("--without-gpu", action="store_true", help="Only run tests that do not require a GPU")
     p_test.set_defaults(func=do_test)
 
     p_codesign = action_subparsers.add_parser("codesign", help="Sign executables (not for mods)")
-    _add_common_action_args(p_codesign, default_project="desktop")
+    _add_common_action_args(p_codesign, default_project="desktop", with_build_type=True)
     p_codesign.set_defaults(func=do_codesign)
 
     p_install = action_subparsers.add_parser("install", help="Install artifacts into --install-prefix")
-    _add_common_action_args(p_install, default_project="desktop")
+    _add_common_action_args(p_install, default_project="desktop", with_build_type=True)
     p_install.add_argument("--install-prefix", help="Root directory to install into")
     p_install.set_defaults(func=do_install)
 
     p_bundle = action_subparsers.add_parser("bundle", help="Produce distributable archive or directory")
-    _add_common_action_args(p_bundle, default_project="desktop")
+    _add_common_action_args(p_bundle, default_project="desktop", with_build_type=True)
     p_bundle.add_argument("--source-only-bundle", action="store_true", help="Produce a source-only archive")
+    p_bundle.add_argument("--overwrite", action="store_true", default=False, help="Overwrite existing artifact without prompting")
     p_bundle.add_argument(
         "--format",
         choices=["zip", "tar.xz", "dir"],
@@ -186,7 +202,10 @@ def main() -> None:
     if not options.verbose:
         options.verbose = os.getenv("VERBOSE", "").lower() in {"1", "true"}
 
-    options.build_type = os.getenv("BUILD_TYPE", "Debug")
+    if not hasattr(options, "from_source"):
+        options.from_source = False
+    cli_btype = getattr(options, "build_type", None)
+    options.build_type = cli_btype or os.getenv("BUILD_TYPE", "Debug")
     mf = os.getenv("MANIFEST_DIR")
     options.manifest_dir = Path(mf).resolve() if mf else ROOT_DIR / "meta"
 

@@ -57,7 +57,8 @@ class RemoteHost:
 @dataclass
 class RemoteConfig:
     sync_excludes: list[str]
-    default_profile: str
+    default_dist: str
+    default_from_source: bool
     default_build_type: str
     hosts: dict[str, RemoteHost]
 
@@ -88,7 +89,8 @@ def load_remote_config(path: Path) -> RemoteConfig:
         )
     return RemoteConfig(
         sync_excludes=list(defaults.get("sync_excludes", [".git", "__pycache__"])),
-        default_profile=str(defaults.get("default_profile", "core-dev")),
+        default_dist=str(defaults.get("default_dist", "portable")),
+        default_from_source=bool(defaults.get("default_from_source", True)),
         default_build_type=str(defaults.get("default_build_type", "Debug")),
         hosts=hosts,
     )
@@ -217,14 +219,18 @@ def run_manage(
     host: RemoteHost,
     action: str,
     project: str,
-    profile: str,
+    dist: str,
     build_type: str,
     extra_args: list[str],
     *,
+    from_source: bool = False,
     use_gui: bool = False,
     timeout_sec: int | None = None,
 ) -> None:
-    manage_args = [action, project, f"--profile={profile}", *extra_args]
+    manage_args = [action, project, f"--dist={dist}"]
+    if from_source and action in ("setup", "build") and "--from-source" not in extra_args:
+        manage_args.append("--from-source")
+    manage_args.extend(extra_args)
     if logger.isEnabledFor(logging.INFO) and "-v" not in manage_args and "--verbose" not in manage_args:
         manage_args.append("-v")
     if action == "test" and not host.has_gpu and not use_gui and "--without-gpu" not in extra_args:
@@ -263,11 +269,11 @@ def fetch_artifacts(host: RemoteHost) -> None:
     subprocess.run(cmd, check=True)
 
 
-def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, profile: str, build_type: str) -> None:
+def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, dist: str, build_type: str) -> None:
     if host.os_name != "linux":
         raise RuntimeError(f"valgrind is only supported on Linux hosts (got {host.name} os={host.os_name})")
     sync_workspace(cfg, host)
-    run_manage(host, "build", project, profile, build_type, [])
+    run_manage(host, "build", project, dist, build_type, [], from_source=cfg.default_from_source)
     dirname = "ass" if project == "ass" else f"ass-{project}"
     bdir = f"{host.workspace}/{dirname}/build-lin/{build_type}"
     _ssh_run(host, f"meson test -C {shlex.quote(bdir)} --wrap=valgrind -v")
@@ -364,28 +370,31 @@ def main() -> None:
     p_run.add_argument("--no-sync", action="store_true", help="Skip rsync before running")
     p_run.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
     p_run.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
-    p_run.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_run.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
+    p_run.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_run.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_run.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to manage.py")
 
     p_verify = sub.add_parser("verify", help="Sync and run configure -> make -> test -> install -> bundle on host(s)")
     p_verify.add_argument("host", help="Host name from remote.toml or 'all'")
     p_verify.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
-    p_verify.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_verify.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
+    p_verify.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_verify.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_verify.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
 
     p_clean = sub.add_parser("clean-build", help="Wipe remote build/install dirs then run full verify")
     p_clean.add_argument("host", help="Host name from remote.toml or 'all'")
     p_clean.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
-    p_clean.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_clean.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
+    p_clean.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_clean.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_clean.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
 
     p_vg = sub.add_parser("valgrind", help="Run unit tests under Valgrind/Memcheck on a Linux host")
     p_vg.add_argument("host", help="Linux host name from remote.toml")
     p_vg.add_argument("project", nargs="?", default="desktop", help="Project name (default: desktop)")
-    p_vg.add_argument("--profile", default=None, help="Override manage.py --profile")
+    p_vg.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
     p_vg.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
 
     p_ft = sub.add_parser("functional-test", help="Run real-GPU functional test suite on a host and fetch report")
@@ -420,7 +429,8 @@ def main() -> None:
         return
 
     if args.command == "run":
-        profile = args.profile or cfg.default_profile
+        dist = args.dist or cfg.default_dist
+        from_source = cfg.default_from_source if args.from_source is None else args.from_source
         btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
         extra = [a for a in args.extra if a != "--"]
 
@@ -431,9 +441,10 @@ def main() -> None:
                 h,
                 args.action,
                 args.project,
-                profile,
+                dist,
                 btype,
                 extra,
+                from_source=from_source,
                 use_gui=args.gui,
                 timeout_sec=args.timeout,
             )
@@ -442,19 +453,20 @@ def main() -> None:
         return
 
     if args.command in ("verify", "clean-build"):
-        profile = args.profile or cfg.default_profile
+        dist = args.dist or cfg.default_dist
+        from_source = cfg.default_from_source if args.from_source is None else args.from_source
         btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
         is_clean = args.command == "clean-build"
 
         def _do_verify(h: RemoteHost) -> None:
             sync_workspace(cfg, h)
             if is_clean:
-                run_manage(h, "clean", args.project, profile, btype, [])
+                run_manage(h, "clean", args.project, dist, btype, [])
                 _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/installs {shlex.quote(h.workspace)}/artifacts")
             for act in ("setup", "build", "test", "install"):
-                run_manage(h, act, args.project, profile, btype, [])
+                run_manage(h, act, args.project, dist, btype, [], from_source=from_source)
             _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/artifacts")
-            run_manage(h, "bundle", args.project, profile, btype, [])
+            run_manage(h, "bundle", args.project, dist, btype, ["--overwrite"])
             if args.fetch:
                 fetch_artifacts(h)
 
@@ -462,10 +474,10 @@ def main() -> None:
         return
 
     if args.command == "valgrind":
-        profile = args.profile or cfg.default_profile
+        dist = args.dist or cfg.default_dist
         btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
         host = _resolve_hosts(cfg, args.host)[0]
-        run_valgrind(cfg, host, args.project, profile, btype)
+        run_valgrind(cfg, host, args.project, dist, btype)
         return
 
     if args.command == "functional-test":

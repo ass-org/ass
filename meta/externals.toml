@@ -1,7 +1,7 @@
 # ASS (Advanced Streaming Software) - Shared prebuilt external libraries
-# Used by manage.py setup for all non-distro profiles (contributor, modder, core-dev, ci).
+# Used by manage.py setup for non-distro modes (portable, installer).
 # SDL3 is managed by its own project (`ass-sdl`).
-# In --profile=distro, system libraries (via pkg-config) are always used unconditionally.
+# In --dist=distro, system libraries (via pkg-config) are always used unconditionally.
 
 [sdl3_shadercross]
 projects = ["desktop"]

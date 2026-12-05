@@ -27,7 +27,7 @@ from .model import AppContext
 
 def resolve_sdl_dir(context: AppContext) -> Path | None:
     """Locate staged/installed/prebuilt ass-sdl directory (unused in distro and steamrt)."""
-    if context.options.profile == "distro" or context.host.sys_platform == "steamrt":
+    if context.options.dist == "distro" or context.host.sys_platform == "steamrt":
         return None
     for candidate in (
         get_project_install_dir(context, "sdl"),
@@ -114,7 +114,7 @@ def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
 
 def resolve_ffmpeg_dir(context: AppContext) -> Path | None:
     """Locate staged/installed/prebuilt ass-ffmpeg directory for non-distro builds."""
-    if context.options.profile == "distro":
+    if context.options.dist == "distro":
         return None
     for candidate in (
         get_project_install_dir(context, "ffmpeg"),
@@ -158,7 +158,7 @@ def stage_ffmpeg_runtime(context: AppContext, dst_dir: Path) -> None:
 
 def stage_shadercross_runtime(context: AppContext, dst_dir: Path) -> None:
     """Copy shipped SDL3_shadercross runtime libraries into dst_dir for non-distro builds."""
-    if context.options.profile == "distro":
+    if context.options.dist == "distro":
         return
     sc_root = external_os_dir(context) / "sdl3_shadercross"
     if not sc_root.is_dir():

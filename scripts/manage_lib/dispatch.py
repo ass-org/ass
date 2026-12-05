@@ -45,7 +45,7 @@ def should_use_prebuilt(context: AppContext, proj: ProjectConfig) -> bool:
     """
     if context.options.from_source:
         return False
-    if context.options.profile in ("core-dev", "distro"):
+    if context.options.dist == "distro":
         return False
     # Never use a prebuilt for the target project itself (unless target is "all")
     if context.options.project == proj.name:
@@ -82,7 +82,7 @@ def dispatch_to_projects(
                 continue
             raise FileNotFoundError(
                 f"[{proj.name}] Not found at {proj_dir} (and no prebuilt at {prebuilt_proj_dir}). "
-                f"Did you run 'manage.py setup {target} --profile={context.options.profile}' first?"
+                f"Did you run 'manage.py setup {target} --dist={context.options.dist}' first?"
             )
 
         hook_fn = load_project_hook(proj_dir, proj.name, action_name)
@@ -115,7 +115,7 @@ def dispatch_build_to_projects(context: AppContext) -> bool:
                 continue
             raise FileNotFoundError(
                 f"[{proj.name}] Not found at {proj_dir} (and no prebuilt at {prebuilt_proj_dir}). "
-                f"Did you run 'manage.py setup {target} --profile={context.options.profile}' first?"
+                f"Did you run 'manage.py setup {target} --dist={context.options.dist}' first?"
             )
 
         skip_compile = configure_only_flag and (target == "all" or proj.name == target)
