@@ -19,7 +19,7 @@ rev = "v0.5.1"
 
 [projects.sdk]
 type = "sdk"
-rev = "v0.5.1"
+rev = "v0.5.2"
 
 [projects.desktop]
 type = "app"
