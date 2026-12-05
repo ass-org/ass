@@ -19,7 +19,7 @@ import shutil
 import sys
 
 from .build_helpers import get_project_install_dir
-from .dispatch import dispatch_to_projects, should_use_prebuilt
+from .dispatch import dispatch_build_to_projects, dispatch_to_projects, should_use_prebuilt
 from .externals import setup_externals
 from .model import AppContext
 from .tree import list_like_find
@@ -45,12 +45,8 @@ logger = logging.getLogger(__name__)
 # Pure dispatch actions
 # =====================================================================
 
-def do_configure(context: AppContext) -> None:
-    dispatch_to_projects(context, "configure", build_only=True)
-
-
-def do_make(context: AppContext) -> None:
-    dispatch_to_projects(context, "make", build_only=True)
+def do_build(context: AppContext) -> None:
+    dispatch_build_to_projects(context)
 
 
 def do_test(context: AppContext) -> None:
@@ -100,9 +96,6 @@ def do_setup(context: AppContext) -> None:
     logger.info(f"[ass] Workspace setup (project={target}, profile={profile}, build_type={build_type})")
 
     for proj in ordered_projects:
-        if proj.name == "sdl" and (profile == "distro" or context.host.sys_platform == "steamrt"):
-            logger.info(f"[{proj.name}] Using system SDL3 ({profile}/{context.host.sys_platform}); skipping setup.")
-            continue
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
         prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
@@ -153,6 +146,10 @@ def do_setup(context: AppContext) -> None:
 
         logger.info(f"[{proj.name}] Cloning into {proj_dir} (rev={proj.rev})")
         git_clone(context.paths.workspace_dir, proj.repo_base, proj.name, proj.rev)
+
+    if getattr(context.options, "repos_only", False):
+        logger.info("[ass] --repos-only active: skipping external and per-project asset downloads.")
+        return
 
     setup_externals(context)
     dispatch_to_projects(context, "setup", build_only=False, allow_missing_dirs=True)

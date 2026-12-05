@@ -267,8 +267,7 @@ def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, profile: str
     if host.os_name != "linux":
         raise RuntimeError(f"valgrind is only supported on Linux hosts (got {host.name} os={host.os_name})")
     sync_workspace(cfg, host)
-    run_manage(host, "configure", project, profile, build_type, [])
-    run_manage(host, "make", project, profile, build_type, [])
+    run_manage(host, "build", project, profile, build_type, [])
     dirname = "ass" if project == "ass" else f"ass-{project}"
     bdir = f"{host.workspace}/{dirname}/build-lin/{build_type}"
     _ssh_run(host, f"meson test -C {shlex.quote(bdir)} --wrap=valgrind -v")
@@ -452,7 +451,7 @@ def main() -> None:
             if is_clean:
                 run_manage(h, "clean", args.project, profile, btype, [])
                 _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/installs {shlex.quote(h.workspace)}/artifacts")
-            for act in ("setup", "configure", "make", "test", "install"):
+            for act in ("setup", "build", "test", "install"):
                 run_manage(h, act, args.project, profile, btype, [])
             _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/artifacts")
             run_manage(h, "bundle", args.project, profile, btype, [])

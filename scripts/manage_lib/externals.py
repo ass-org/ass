@@ -31,19 +31,18 @@ def external_os_dir(context: AppContext) -> Path:
 
 
 def external_pkgconfig_paths(context: AppContext) -> list[Path]:
-    if context.options.profile == "distro":
-        return []
+    # Always include ass-sdl pkgconfig paths so forksdl.pc is discoverable even in distro/steamrt
     roots = [
-        external_os_dir(context),
-        context.paths.installs_dir / "ass-ffmpeg",
-        context.paths.prebuilts_dir / "ass-ffmpeg",
-        context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
+        context.paths.installs_dir / "ass-sdl",
+        context.paths.prebuilts_dir / "ass-sdl",
+        context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
     ]
-    if context.host.sys_platform != "steamrt":
+    if context.options.profile != "distro":
         roots += [
-            context.paths.installs_dir / "ass-sdl",
-            context.paths.prebuilts_dir / "ass-sdl",
-            context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
+            external_os_dir(context),
+            context.paths.installs_dir / "ass-ffmpeg",
+            context.paths.prebuilts_dir / "ass-ffmpeg",
+            context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
         ]
     found: set[Path] = set()
     for root in roots:

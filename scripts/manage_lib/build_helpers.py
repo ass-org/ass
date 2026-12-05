@@ -16,9 +16,11 @@
 
 import logging
 import os
+import platform
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -138,121 +140,6 @@ def resolve_dep_dir(context: AppContext, dep_name: str) -> Path | None:
     return None
 
 
-def resolve_sdl_dir(context: AppContext) -> Path | None:
-    """Locate staged/installed/prebuilt ass-sdl directory (unused in distro and steamrt)."""
-    if context.options.profile == "distro" or context.host.sys_platform == "steamrt":
-        return None
-    for candidate in (
-        get_project_install_dir(context, "sdl"),
-        context.paths.prebuilts_dir / "ass-sdl",
-        context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
-        context.paths.workspace_dir / "ass-sdl" / "build-mac" / "stage",
-        context.paths.workspace_dir / "ass-sdl" / "build-win" / "stage",
-    ):
-        if candidate.is_dir():
-            return candidate
-    return None
-
-
-def _enrich_targets_with_sdl(context: AppContext, targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    sdl_dir = resolve_sdl_dir(context)
-    sdk_dir = resolve_dep_dir(context, "sdk")
-    plat = context.host.sys_platform
-    enriched: list[dict[str, Any]] = []
-    for tgt in targets:
-        copy_t = dict(tgt)
-        # Resolve ../ass-sdk/include to prebuilts/ass-sdk/include when using prebuilt SDK
-        if sdk_dir and (sdk_dir / "include").is_dir():
-            sdk_inc = str(sdk_dir / "include")
-            copy_t["include_dirs"] = [
-                sdk_inc if inc == "../ass-sdk/include" else inc
-                for inc in copy_t.get("include_dirs", [])
-            ]
-        if sdl_dir and "SDL3" in copy_t.get("frameworks", []):
-            if plat == "darwin":
-                copy_t["framework_dirs"] = [*copy_t.get("framework_dirs", []), str(sdl_dir)]
-                copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "SDL3.framework" / "Headers")]
-            elif plat == "win32":
-                copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "include")]
-                copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_dir / "lib" / "x64")]
-                copy_t["libs"] = [*copy_t.get("libs", []), "SDL3.lib"]
-        enriched.append(copy_t)
-    return enriched
-
-
-def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
-    """Copy shipped SDL3 runtime library/framework into dst_dir (build or install dir) for non-distro builds."""
-    sdl_dir = resolve_sdl_dir(context)
-    if not sdl_dir:
-        return
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    plat = context.host.sys_platform
-    if plat in ("linux", "steamrt"):
-        for lib_sub in ("lib", "lib64"):
-            ldir = sdl_dir / lib_sub
-            if ldir.is_dir():
-                for so in ldir.glob("libSDL3.so*"):
-                    dst = dst_dir / so.name
-                    if dst.exists() or dst.is_symlink():
-                        dst.unlink()
-                    shutil.copy2(so, dst, follow_symlinks=False)
-    elif plat == "win32":
-        dll = sdl_dir / "lib" / "x64" / "SDL3.dll"
-        if dll.is_file():
-            shutil.copy2(dll, dst_dir / "SDL3.dll")
-    elif plat == "darwin":
-        fw = sdl_dir / "SDL3.framework"
-        if fw.is_dir():
-            dst_fw = dst_dir / "SDL3.framework"
-            if dst_fw.exists():
-                shutil.rmtree(dst_fw)
-            shutil.copytree(fw, dst_fw, symlinks=True)
-
-
-def resolve_ffmpeg_dir(context: AppContext) -> Path | None:
-    """Locate staged/installed/prebuilt ass-ffmpeg directory for non-distro builds."""
-    if context.options.profile == "distro":
-        return None
-    for candidate in (
-        get_project_install_dir(context, "ffmpeg"),
-        context.paths.prebuilts_dir / "ass-ffmpeg",
-        context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
-    ):
-        if candidate.is_dir():
-            return candidate
-    return None
-
-
-def stage_ffmpeg_runtime(context: AppContext, dst_dir: Path) -> None:
-    """Copy shipped FFmpeg shared runtime libraries into dst_dir for non-distro builds."""
-    ff_dir = resolve_ffmpeg_dir(context)
-    if not ff_dir:
-        return
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    plat = context.host.sys_platform
-    if plat in ("linux", "steamrt"):
-        patterns = ("libav*.so*", "libsw*.so*")
-        subdirs = ("lib", "lib64")
-    elif plat == "darwin":
-        patterns = ("libav*.dylib", "libsw*.dylib")
-        subdirs = ("lib",)
-    elif plat == "win32":
-        patterns = ("av*.dll", "sw*.dll")
-        subdirs = ("bin", "lib")
-    else:
-        return
-    for sub in subdirs:
-        sdir = ff_dir / sub
-        if not sdir.is_dir():
-            continue
-        for pat in patterns:
-            for lib in sdir.glob(pat):
-                dst = dst_dir / lib.name
-                if dst.exists() or dst.is_symlink():
-                    dst.unlink()
-                shutil.copy2(lib, dst, follow_symlinks=False)
-
-
 def build_output_dir(context: AppContext, proj_dir: Path) -> Path:
     plat = context.host.sys_platform
     btype = context.options.build_type
@@ -270,6 +157,8 @@ def configure_native_project(
     proj: ProjectConfig,
     proj_dir: Path,
     targets: list[dict[str, Any]],
+    *,
+    target_enricher: Callable[[AppContext, list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
 ) -> None:
     """
     Generate VERSION + meta/version.h, then run the OS-native configure step:
@@ -298,9 +187,11 @@ def configure_native_project(
         else:
             run_cmd(proj_dir, ["meson", "setup", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}"])
     elif plat == "darwin":
-        generate_xcode_project(proj_dir, get_project_dirname(proj.name), _enrich_targets_with_sdl(context, targets))
+        final_targets = target_enricher(context, targets) if target_enricher else targets
+        generate_xcode_project(proj_dir, get_project_dirname(proj.name), final_targets)
     elif plat == "win32":
-        generate_msbuild_project(proj_dir, get_project_dirname(proj.name), _enrich_targets_with_sdl(context, targets))
+        final_targets = target_enricher(context, targets) if target_enricher else targets
+        generate_msbuild_project(proj_dir, get_project_dirname(proj.name), final_targets)
     else:
         raise RuntimeError(f"Unsupported platform for configure: {plat}")
 
@@ -370,3 +261,17 @@ def copy_file_to(src: Path, dst_dir: Path) -> Path:
     dst = dst_dir / src.name
     shutil.copy2(src, dst)
     return dst
+
+
+def host_arch_subdir(context: AppContext) -> str:
+    """Return canonical mod architecture directory name (x64, arm64, x86, arm)."""
+    arch = platform.machine().lower()
+    if arch in ("x86_64", "amd64", "x64"):
+        return "x64"
+    if arch in ("aarch64", "arm64"):
+        return "arm64"
+    if arch in ("i386", "i686", "x86"):
+        return "x86"
+    if arch.startswith("arm"):
+        return "arm"
+    return arch

@@ -69,9 +69,6 @@ def dispatch_to_projects(
     ran_any = False
 
     for proj in ordered_projects:
-        if proj.name == "sdl" and (context.options.profile == "distro" or context.host.sys_platform == "steamrt"):
-            logger.info(f"[{proj.name}] Using system SDL3; skipping {action_name}.")
-            continue
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
         prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
@@ -96,5 +93,54 @@ def dispatch_to_projects(
         logger.info(f"[{proj.name}] Running do_{action_name}...")
         hook_fn(context, proj, proj_dir)
         ran_any = True
+
+    return ran_any
+
+
+def dispatch_build_to_projects(context: AppContext) -> bool:
+    """For each project in dependency order, run configure then make (or do_build) before moving on."""
+    target = context.options.project
+    ordered_projects = context.manifest.resolve_order(target, build_only=True)
+    configure_only_flag = bool(getattr(context.options, "configure_only", False))
+    ran_any = False
+
+    for proj in ordered_projects:
+        dirname = get_project_dirname(proj.name)
+        proj_dir = context.paths.workspace_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+
+        if not proj_dir.is_dir():
+            if prebuilt_proj_dir.is_dir():
+                logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir}, skipping build.")
+                continue
+            raise FileNotFoundError(
+                f"[{proj.name}] Not found at {proj_dir} (and no prebuilt at {prebuilt_proj_dir}). "
+                f"Did you run 'manage.py setup {target} --profile={context.options.profile}' first?"
+            )
+
+        skip_compile = configure_only_flag and (target == "all" or proj.name == target)
+        build_fn = load_project_hook(proj_dir, proj.name, "build")
+        if build_fn is not None:
+            if skip_compile:
+                logger.info(f"[{proj.name}] --configure-only active; skipping do_build.")
+                continue
+            logger.info(f"[{proj.name}] Running do_build...")
+            build_fn(context, proj, proj_dir)
+            ran_any = True
+            continue
+
+        cfg_fn = load_project_hook(proj_dir, proj.name, "configure")
+        make_fn = load_project_hook(proj_dir, proj.name, "make")
+        if cfg_fn is None and make_fn is None:
+            logger.info(f"[{proj.name}] No do_build/do_configure/do_make hook in {proj_dir}/scripts/manage_hooks.py (no-op).")
+            continue
+        if cfg_fn is not None:
+            logger.info(f"[{proj.name}] Running do_configure...")
+            cfg_fn(context, proj, proj_dir)
+            ran_any = True
+        if make_fn is not None and not skip_compile:
+            logger.info(f"[{proj.name}] Running do_make...")
+            make_fn(context, proj, proj_dir)
+            ran_any = True
 
     return ran_any

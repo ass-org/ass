@@ -32,13 +32,12 @@ WORKSPACE_DIR = ROOT_DIR.parent
 
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 from manage_lib.actions import (
+    do_build,
     do_bundle,
     do_clean,
     do_codesign,
-    do_configure,
     do_doctor,
     do_install,
-    do_make,
     do_setup,
     do_test,
     do_tree,
@@ -97,7 +96,7 @@ def main() -> None:
     {prog} setup desktop --profile=contributor
     {prog} setup mod-skel-source --profile=modder
     {prog} setup all --profile=core-dev
-    {prog} configure desktop --profile=ci
+    {prog} build desktop --profile=ci
     {prog} bundle all --source-only-bundle
 
   Recognized environment variables:
@@ -127,6 +126,11 @@ def main() -> None:
         action="store_true",
         help="Explicitly checkout and fast-forward pull existing local git repos to manifest rev",
     )
+    p_setup.add_argument(
+        "--repos-only",
+        action="store_true",
+        help="Only clone/sync git repos; skip external and per-project asset downloads (e.g. for sourceballs)",
+    )
     p_setup.set_defaults(func=do_setup)
 
     p_tree = action_subparsers.add_parser("tree", help="Show workspace file tree (useful in CI logs)")
@@ -141,14 +145,16 @@ def main() -> None:
     _add_common_action_args(p_clean, default_project="desktop")
     p_clean.set_defaults(func=do_clean)
 
-    p_configure = action_subparsers.add_parser("configure", help="Run native configure step")
-    _add_common_action_args(p_configure, default_project="desktop")
-    p_configure.set_defaults(func=do_configure)
-
-    p_make = action_subparsers.add_parser("make", help="Compile and link targets")
-    _add_common_action_args(p_make, default_project="desktop")
-    p_make.add_argument("-j", "--jobs", type=int, help="Number of parallel build jobs")
-    p_make.set_defaults(func=do_make)
+    p_build = action_subparsers.add_parser("build", help="Configure and compile targets in dependency order")
+    _add_common_action_args(p_build, default_project="desktop")
+    p_build.add_argument("-j", "--jobs", type=int, help="Number of parallel build jobs")
+    p_build.add_argument(
+        "--configure-only",
+        action="store_true",
+        default=False,
+        help="Only run configure/IDE-generation on the target project (upstream deps are still built)",
+    )
+    p_build.set_defaults(func=do_build)
 
     p_test = action_subparsers.add_parser("test", help="Run test suites")
     _add_common_action_args(p_test, default_project="desktop")
