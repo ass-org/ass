@@ -69,6 +69,9 @@ def dispatch_to_projects(
     ran_any = False
 
     for proj in ordered_projects:
+        if proj.name == "sdl" and (context.options.profile == "distro" or context.host.sys_platform == "steamrt"):
+            logger.info(f"[{proj.name}] Using system SDL3; skipping {action_name}.")
+            continue
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
         prebuilt_proj_dir = context.paths.prebuilts_dir / dirname

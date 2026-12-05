@@ -100,6 +100,9 @@ def do_setup(context: AppContext) -> None:
     logger.info(f"[ass] Workspace setup (project={target}, profile={profile}, build_type={build_type})")
 
     for proj in ordered_projects:
+        if proj.name == "sdl" and (profile == "distro" or context.host.sys_platform == "steamrt"):
+            logger.info(f"[{proj.name}] Using system SDL3 ({profile}/{context.host.sys_platform}); skipping setup.")
+            continue
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
         prebuilt_proj_dir = context.paths.prebuilts_dir / dirname

@@ -139,8 +139,8 @@ def resolve_dep_dir(context: AppContext, dep_name: str) -> Path | None:
 
 
 def resolve_sdl_dir(context: AppContext) -> Path | None:
-    """Locate staged/installed/prebuilt ass-sdl directory for non-distro builds."""
-    if context.options.profile == "distro":
+    """Locate staged/installed/prebuilt ass-sdl directory (unused in distro and steamrt)."""
+    if context.options.profile == "distro" or context.host.sys_platform == "steamrt":
         return None
     for candidate in (
         get_project_install_dir(context, "sdl"),

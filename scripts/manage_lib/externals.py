@@ -35,13 +35,16 @@ def external_pkgconfig_paths(context: AppContext) -> list[Path]:
         return []
     roots = [
         external_os_dir(context),
-        context.paths.installs_dir / "ass-sdl",
-        context.paths.prebuilts_dir / "ass-sdl",
-        context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
         context.paths.installs_dir / "ass-ffmpeg",
         context.paths.prebuilts_dir / "ass-ffmpeg",
         context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
     ]
+    if context.host.sys_platform != "steamrt":
+        roots += [
+            context.paths.installs_dir / "ass-sdl",
+            context.paths.prebuilts_dir / "ass-sdl",
+            context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
+        ]
     found: set[Path] = set()
     for root in roots:
         if root.is_dir():
