@@ -75,10 +75,10 @@ def get_project_dirname(project_name: str) -> str:
     return f"ass-{project_name}"
 
 
-def run_cmd(cwd: Path, cmd: list[str | Path], *, capture: bool = False) -> str:
+def run_cmd(cwd: Path, cmd: list[str | Path], *, capture: bool = False, env: dict[str, str] | None = None) -> str:
     cmd_str = [str(c) for c in cmd]
     logger.info(f"[{cwd.name}] $ {shlex.join(cmd_str)}")
-    res = subprocess.run(cmd_str, cwd=cwd, capture_output=capture, text=True, check=True)
+    res = subprocess.run(cmd_str, cwd=cwd, env=env, capture_output=capture, text=True, check=True)
     return res.stdout if capture else ""
 
 
