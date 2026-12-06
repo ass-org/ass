@@ -6,9 +6,9 @@
 [sdl3_shadercross]
 projects = ["desktop"]
 project_home = "https://github.com/libsdl-org/SDL_shadercross"
-linux_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-linux-x64.zip"
-linux_sha256 = "1a205cad22705a69d0911e200a837c8bdc155838bf71940ac74b270de9224b57"
-darwin_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-macos-arm64.zip"
-darwin_sha256 = "b44f8c878672ebfe41c5663e3284f81b5e44d05182f50e5f6f41056e6285fc2d"
-win32_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-windows-x64.zip"
-win32_sha256 = "8ab0aae3bc120513d0e2ba8399f04033603345dc2693af182a9bb907fa8a9cd5"
+linux_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-linux-x64.tar.gz"
+linux_sha256 = "81f56efa149da203ad99a7693a1cc6eb971fc585c06739ae622806e86383417c"
+darwin_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-darwin-arm64-x64.tar.gz"
+darwin_sha256 = "d9bbb2397580c18e48ff4a2840f3045351d81ef1b31ba75ca7792f0d032e4586"
+win32_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-windows-VC-x64.zip"
+win32_sha256 = "0d18cb29591e1c816d9a7b5f5cb8972b3e657c6953cdeae0180f73ad9d901f61"
