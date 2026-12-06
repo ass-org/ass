@@ -94,22 +94,28 @@ def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
         for lib_sub in ("lib", "lib64"):
             ldir = sdl_dir / lib_sub
             if ldir.is_dir():
-                for so in ldir.glob("libSDL3.so*"):
-                    dst = dst_dir / so.name
-                    if dst.exists() or dst.is_symlink():
-                        dst.unlink()
-                    shutil.copy2(so, dst, follow_symlinks=False)
+                for pattern in ("libSDL3.so*", "libSDL3_image.so*"):
+                    for so in ldir.glob(pattern):
+                        dst = dst_dir / so.name
+                        if dst.exists() or dst.is_symlink():
+                            dst.unlink()
+                        shutil.copy2(so, dst, follow_symlinks=False)
     elif plat == "win32":
-        dll = sdl_dir / "lib" / "x64" / "SDL3.dll"
-        if dll.is_file():
-            shutil.copy2(dll, dst_dir / "SDL3.dll")
+        for dll in (
+            sdl_dir / "lib" / "x64" / "SDL3.dll",
+            sdl_dir / "lib" / "x64" / "SDL3_image.dll",
+            sdl_dir / "bin" / "forksdl.dll",
+        ):
+            if dll.is_file():
+                shutil.copy2(dll, dst_dir / dll.name)
     elif plat == "darwin":
-        fw = sdl_dir / "SDL3.framework"
-        if fw.is_dir():
-            dst_fw = dst_dir / "SDL3.framework"
-            if dst_fw.exists():
-                shutil.rmtree(dst_fw)
-            shutil.copytree(fw, dst_fw, symlinks=True)
+        for fw_name in ("SDL3.framework", "SDL3_image.framework"):
+            fw = sdl_dir / fw_name
+            if fw.is_dir():
+                dst_fw = dst_dir / fw_name
+                if dst_fw.exists():
+                    shutil.rmtree(dst_fw)
+                shutil.copytree(fw, dst_fw, symlinks=True)
 
 
 def resolve_ffmpeg_dir(context: AppContext) -> Path | None:

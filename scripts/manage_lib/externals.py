@@ -59,7 +59,7 @@ def _setup_zip_external(name: str, url: str, dest_dir: Path, dl_dir: Path, sha25
     archive = dl_dir / f"{name}.zip"
     download_file(url, archive, sha256=sha256)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    extract_archive(archive, dest_dir)
+    extract_archive(archive, dest_dir, strip_root=True)
     logger.info(f"[externals] Extracted {name} -> {dest_dir}")
 
 

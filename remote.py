@@ -123,7 +123,7 @@ def _env_prefix(host: RemoteHost, extra_env: dict[str, str] | None = None) -> st
         merged.update(extra_env)
     if not merged:
         return ""
-    return " ".join(f"{k}={shlex.quote(v)}" for k, v in merged.items()) + " "
+    return "export " + " ".join(f"{k}={shlex.quote(v)}" for k, v in merged.items()) + "; "
 
 
 def _ssh_run(host: RemoteHost, remote_cmd: str, *, check: bool = True) -> int:
@@ -356,25 +356,31 @@ def run_manage(
     _ssh_run(host, remote_cmd)
 
 
-def fetch_artifacts(host: RemoteHost) -> None:
-    local_artifacts = WORKSPACE_DIR / "artifacts"
-    local_artifacts.mkdir(parents=True, exist_ok=True)
+def _fetch_remote_dir(host: RemoteHost, remote_dir: str, local_dir: Path, *, delete: bool = False, check: bool = True) -> None:
+    local_dir.mkdir(parents=True, exist_ok=True)
     if host.os_name == "win32":
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
-        remote_tar = f'{bash_exe} -c "tar -czf - -C {host.workspace}/artifacts ."'
-        logger.info(f"[{host.name}] $ ssh {host.ssh} {remote_tar} | tar -xzf - -C {local_artifacts}")
+        remote_tar = f'{bash_exe} -c "tar -czf - -C {remote_dir} ."'
+        logger.info(f"[{host.name}] $ ssh {host.ssh} {remote_tar} | tar -xzf - -C {local_dir}")
         p1 = subprocess.Popen(["ssh", host.ssh, remote_tar], stdout=subprocess.PIPE)
-        p2 = subprocess.Popen(["tar", "-xzf", "-", "-C", str(local_artifacts)], stdin=p1.stdout)
+        p2 = subprocess.Popen(["tar", "-xzf", "-", "-C", str(local_dir)], stdin=p1.stdout)
         if p1.stdout:
             p1.stdout.close()
         rc2 = p2.wait()
         rc1 = p1.wait()
-        if rc1 != 0 or rc2 != 0:
+        if check and (rc1 != 0 or rc2 != 0):
             raise RuntimeError(f"tar-over-ssh fetch failed (ssh={rc1}, tar={rc2})")
         return
-    cmd = ["rsync", "-az", f"{host.ssh}:{host.workspace}/artifacts/", f"{local_artifacts}/"]
+    cmd = ["rsync", "-az"]
+    if delete:
+        cmd.append("--delete")
+    cmd += [f"{host.ssh}:{remote_dir}/", f"{local_dir}/"]
     logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=check)
+
+
+def fetch_artifacts(host: RemoteHost) -> None:
+    _fetch_remote_dir(host, f"{host.workspace}/artifacts", WORKSPACE_DIR / "artifacts")
 
 
 def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, dist: str, build_type: str) -> None:
@@ -394,7 +400,16 @@ def run_functional_tests(
     fetch: bool,
 ) -> None:
     sync_workspace(cfg, host)
-    remote_out = f"/tmp/ass_functional_{host.name}"
+    remote_out = f"{host.workspace}/artifacts/functional-{host.name}"
+    if "--ass-bin" not in extra_args:
+        btype = cfg.default_build_type
+        if host.os_name == "win32":
+            ass_bin = f"{host.workspace}/ass-desktop/build-win/out/{btype}/ass.exe"
+        elif host.os_name == "darwin":
+            ass_bin = f"{host.workspace}/ass-desktop/build-mac/{btype}/ass"
+        else:
+            ass_bin = f"{host.workspace}/ass-desktop/build-lin/{btype}/ass"
+        extra_args = ["--ass-bin", ass_bin, *extra_args]
     cmd_parts = [
         host.python,
         "tests/functional/run_functional_tests.py",
@@ -409,11 +424,7 @@ def run_functional_tests(
     )
     if fetch:
         local_dst = WORKSPACE_DIR / "artifacts" / f"functional-{host.name}"
-        local_dst.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["rsync", "-az", "--delete", f"{host.ssh}:{remote_out}/", f"{local_dst}/"],
-            check=False,
-        )
+        _fetch_remote_dir(host, remote_out, local_dst, delete=True, check=False)
         logger.info(f"[{host.name}] Fetched functional test report -> {local_dst}")
     if rc != 0:
         raise RuntimeError(f"Functional tests failed on {host.name} (exit={rc})")
@@ -485,7 +496,6 @@ def main() -> None:
     p_run.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
     p_run.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_run.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
-    p_run.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to manage.py")
 
     p_verify = sub.add_parser("verify", help="Sync and run configure -> make -> test -> install -> bundle on host(s)")
     p_verify.add_argument("host", help="Host name from remote.toml or 'all'")
@@ -525,7 +535,14 @@ def main() -> None:
     p_cmd.add_argument("host", help="Host name from remote.toml")
     p_cmd.add_argument("remote_args", nargs=argparse.REMAINDER, help="Command to execute on remote host")
 
-    args = parser.parse_args()
+    raw_argv = sys.argv[1:]
+    if "--" in raw_argv:
+        sep_idx = raw_argv.index("--")
+        argv_main, argv_extra = raw_argv[:sep_idx], raw_argv[sep_idx + 1:]
+    else:
+        argv_main, argv_extra = raw_argv, []
+
+    args = parser.parse_args(argv_main)
     logging.basicConfig(
         format="%(levelname)s %(funcName)s: %(message)s",
         level=logging.INFO if args.verbose else logging.WARNING,
@@ -552,7 +569,7 @@ def main() -> None:
         dist = args.dist or cfg.default_dist
         from_source = cfg.default_from_source if args.from_source is None else args.from_source
         btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
-        extra = [a for a in args.extra if a != "--"]
+        extra = argv_extra
 
         def _do_run(h: RemoteHost) -> None:
             if not args.no_sync:
@@ -612,7 +629,7 @@ def main() -> None:
 
     if args.command == "functional-test":
         host = _resolve_hosts(cfg, args.host)[0]
-        extra = [a for a in args.extra if a != "--"]
+        extra = argv_extra
         run_functional_tests(cfg, host, extra, fetch=not args.no_fetch)
         return
 
