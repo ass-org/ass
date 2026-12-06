@@ -7,23 +7,23 @@ ignore_dirs = [".git", "__pycache__", "build", "build-lin", "build-mac", "build-
 
 [projects.sdl]
 type = "lib"
-rev = "v0.5.1"
+rev = "v0.5.3"
 
 [projects.assets]
 type = "assets"
-rev = "v0.5.1"
+rev = "v0.5.3"
 
 [projects.ffmpeg]
 type = "lib"
-rev = "v0.5.1"
+rev = "v0.5.3"
 
 [projects.sdk]
 type = "sdk"
-rev = "v0.5.2"
+rev = "v0.5.3"
 
 [projects.desktop]
 type = "app"
-rev = "v0.5.2"
+rev = "v0.5.3"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "sdl", kind = "binary" },
@@ -33,7 +33,7 @@ depends_on = [
 
 [projects.tx]
 type = "companion"
-rev = "v0.5.2"
+rev = "v0.5.3"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "sdl", kind = "binary" },
@@ -42,7 +42,7 @@ depends_on = [
 
 [projects.mod-skel-source]
 type = "mod"
-rev = "v0.5.2"
+rev = "v0.5.3"
 distributable = false
 depends_on = [
   { name = "sdk", kind = "binary" },
