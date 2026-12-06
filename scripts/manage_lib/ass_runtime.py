@@ -104,7 +104,7 @@ def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
         for dll in (
             sdl_dir / "lib" / "x64" / "SDL3.dll",
             sdl_dir / "lib" / "x64" / "SDL3_image.dll",
-            sdl_dir / "bin" / "forksdl.dll",
+            sdl_dir / "lib" / "x64" / "forksdl.dll",
         ):
             if dll.is_file():
                 shutil.copy2(dll, dst_dir / dll.name)
