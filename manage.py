@@ -218,8 +218,8 @@ def main() -> None:
         manifest=load_manifest(options.manifest_dir),
         paths=WorkspacePaths(
             workspace_dir=WORKSPACE_DIR,
-            prebuilts_dir=WORKSPACE_DIR / "prebuilts",
-            installs_dir=WORKSPACE_DIR / "installs",
+            prebuilts_dir=WORKSPACE_DIR / "prebuilt",
+            installs_dir=WORKSPACE_DIR / "install",
             artifacts_dir=WORKSPACE_DIR / "artifacts",
             assets_dir=WORKSPACE_DIR / "assets",
         ),

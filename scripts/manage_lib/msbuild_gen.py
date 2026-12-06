@@ -45,7 +45,8 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
     sln_path = build_win / f"{proj_name}.sln"
 
     target_guids = {tgt["name"]: _guid(f"{proj_name}:{tgt['name']}") for tgt in targets}
-    sln_projects: list[str] = []
+    sln_projects_exe: list[str] = []
+    sln_projects_other: list[str] = []
     sln_configs: list[str] = []
 
     for tgt in targets:
@@ -113,6 +114,10 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
                     link_lines.append(f"      <ModuleDefinitionFile>{_win_path(def_file)}</ModuleDefinitionFile>")
                 if isinstance(subsystem_cfg, dict) and cfg_name in subsystem_cfg:
                     link_lines.append(f"      <SubSystem>{subsystem_cfg[cfg_name]}</SubSystem>")
+                if cfg_name == "Debug":
+                    link_lines.append(
+                        "      <IgnoreSpecificDefaultLibraries>MSVCRT;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>"
+                    )
                 elif isinstance(subsystem_cfg, str):
                     link_lines.append(f"      <SubSystem>{subsystem_cfg}</SubSystem>")
 
@@ -191,10 +196,14 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
             )
         else:
             dep_sec = ""
-        sln_projects.append(
+        entry = (
             f'Project("{{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}}") = "{tname}", "{tname}.vcxproj", "{tguid}"\n'
             f"{dep_sec}EndProject"
         )
+        if tgt["kind"] == "exe":
+            sln_projects_exe.append(entry)
+        else:
+            sln_projects_other.append(entry)
         for cfg in ("Debug", "RelWithDebInfo"):
             sln_configs.append(f"\t\t{tguid}.{cfg}|x64.ActiveCfg = {cfg}|x64")
             sln_configs.append(f"\t\t{tguid}.{cfg}|x64.Build.0 = {cfg}|x64")
@@ -202,7 +211,8 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
     sln_content = "\n".join([
         "Microsoft Visual Studio Solution File, Format Version 12.00",
         "# Visual Studio Version 17",
-        *sln_projects,
+        *sln_projects_exe,
+        *sln_projects_other,
         "Global",
         "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution",
         "\t\tDebug|x64 = Debug|x64",

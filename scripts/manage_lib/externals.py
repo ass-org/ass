@@ -65,7 +65,7 @@ def _setup_zip_external(name: str, url: str, dest_dir: Path, dl_dir: Path, sha25
 
 def setup_externals(context: AppContext) -> None:
     """
-    Download and extract shared prebuilt external libraries into prebuilts/external/<os>/.
+    Download and extract shared prebuilt external libraries into prebuilt/external/<os>/.
     Skipped unconditionally in --dist=distro (system pkg-config libraries are used).
     """
     if context.options.dist == "distro":
@@ -79,7 +79,7 @@ def setup_externals(context: AppContext) -> None:
         data = tomllib.load(f)
 
     ext_dir = external_os_dir(context)
-    dl_dir = context.paths.prebuilts_dir / "external" / "downloads"
+    dl_dir = context.paths.prebuilts_dir / "external" / "download"
     plat = "linux" if context.host.sys_platform in ("linux", "steamrt") else context.host.sys_platform
     url_key = f"{plat}_url"
     sha_key = f"{plat}_sha256"

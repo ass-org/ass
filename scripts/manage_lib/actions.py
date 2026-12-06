@@ -141,7 +141,7 @@ def do_setup(context: AppContext) -> None:
                 )
                 ball_url = f"{proj.ball_base}{ball_rel}{ext}"
                 archive_path = (
-                    context.paths.workspace_dir / "ass" / "downloads" / ball_url.rsplit("/", 1)[-1]
+                    context.paths.workspace_dir / "ass" / "download" / ball_url.rsplit("/", 1)[-1]
                 )
                 try:
                     download_file(ball_url, archive_path)

@@ -177,6 +177,9 @@ def resolve_dep_dir(context: AppContext, dep_name: str) -> Path | None:
     if pre.is_dir():
         return pre
     src = context.paths.workspace_dir / get_project_dirname(dep_name)
+    stage = src / "build" / "stage"
+    if stage.is_dir():
+        return stage
     if src.is_dir():
         return src
     return None

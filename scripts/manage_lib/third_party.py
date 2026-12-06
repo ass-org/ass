@@ -117,7 +117,7 @@ def setup_third_party(context: AppContext, proj_dir: Path, manifest_rel: str = "
     with toml_path.open("rb") as f:
         data = tomllib.load(f)
 
-    dl_dir = proj_dir / "downloads"
+    dl_dir = proj_dir / "download"
     processed = 0
 
     for name, cfg in data.items():

@@ -219,7 +219,7 @@ def sync_workspace(
             f"mkdir -p {ws_q} && "
             f"for d in {ws_q}/ass {ws_q}/ass-*; do "
             f"if [ -d \"$d\" ]; then /usr/bin/find \"$d\" -mindepth 1 -maxdepth 1 "
-            f"! -name 'build-win' ! -name 'downloads' ! -name '.git' -exec rm -rf {{}} +; fi; done",
+            f"! -name 'build-win' ! -name 'download' ! -name '.git' -exec rm -rf {{}} +; fi; done",
         )
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
         extract_cmd = f'{bash_exe} -c "tar -xzf - -C {host.workspace}"'
@@ -386,7 +386,6 @@ def fetch_artifacts(host: RemoteHost) -> None:
 def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, dist: str, build_type: str) -> None:
     if host.os_name != "linux":
         raise RuntimeError(f"valgrind is only supported on Linux hosts (got {host.name} os={host.os_name})")
-    sync_workspace(cfg, host)
     run_manage(host, "build", project, dist, build_type, [], from_source=cfg.default_from_source)
     dirname = "ass" if project == "ass" else f"ass-{project}"
     bdir = f"{host.workspace}/{dirname}/build-lin/{build_type}"
@@ -399,7 +398,6 @@ def run_functional_tests(
     extra_args: list[str],
     fetch: bool,
 ) -> None:
-    sync_workspace(cfg, host)
     remote_out = f"{host.workspace}/artifacts/functional-{host.name}"
     if "--ass-bin" not in extra_args:
         btype = cfg.default_build_type
@@ -488,9 +486,6 @@ def main() -> None:
     p_run.add_argument("host", help="Host name from remote.toml or 'all'")
     p_run.add_argument("action", help="manage.py action (doctor, configure, make, test, install, bundle, clean)")
     p_run.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
-    p_run.add_argument("--no-sync", action="store_true", help="Skip rsync before running")
-    p_run.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
-    p_run.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
     p_run.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
     p_run.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
     p_run.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
@@ -504,8 +499,6 @@ def main() -> None:
     p_verify.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_verify.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_verify.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
-    p_verify.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
-    p_verify.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
     p_clean = sub.add_parser("clean-build", help="Wipe remote build/install dirs then run full verify")
     p_clean.add_argument("host", help="Host name from remote.toml or 'all'")
@@ -514,8 +507,6 @@ def main() -> None:
     p_clean.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_clean.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_clean.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
-    p_clean.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
-    p_clean.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
     p_vg = sub.add_parser("valgrind", help="Run unit tests under Valgrind/Memcheck on a Linux host")
     p_vg.add_argument("host", help="Linux host name from remote.toml")
@@ -572,8 +563,6 @@ def main() -> None:
         extra = argv_extra
 
         def _do_run(h: RemoteHost) -> None:
-            if not args.no_sync:
-                sync_workspace(cfg, h, args.only_projects, args.exclude_projects)
             run_manage(
                 h,
                 args.action,
@@ -597,10 +586,9 @@ def main() -> None:
         is_clean = args.command == "clean-build"
 
         def _do_verify(h: RemoteHost) -> None:
-            sync_workspace(cfg, h, args.only_projects, args.exclude_projects)
             if is_clean:
                 run_manage(h, "clean", args.project, dist, btype, [], manage_verbose=cfg.default_manage_verbose)
-                _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/installs {shlex.quote(h.workspace)}/artifacts")
+                _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/install {shlex.quote(h.workspace)}/artifacts")
             for act in ("setup", "build", "test", "install"):
                 run_manage(
                     h,
