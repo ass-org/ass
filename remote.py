@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ASS (Advanced Streaming Software) - Local multi-OS SSH build/test orchestrator
+# ASS (Advanced Streaming Software) - multi-OS SSH & containers build/test orchestrator
 # This file is part of ASS.
 #
 # ASS is free software: you can redistribute it and/or modify it under the terms of the Affero GNU
@@ -46,13 +46,16 @@ logger = logging.getLogger(__name__)
 @dataclass
 class RemoteHost:
     name: str
-    ssh: str
-    os_name: str
-    workspace: str
+    ssh: str = ""
+    os_name: str = "linux"
+    workspace: str = ""
+    transport: str = "ssh"
+    container: str | None = None
     python: str = "python3"
     shell: str = "bash"
     has_gpu: bool = False
     gui_runner_port: int | None = None
+    sync_projects: list[str] | None = None
     env: dict[str, str] = field(default_factory=dict)
 
 
@@ -62,6 +65,7 @@ class RemoteConfig:
     default_dist: str
     default_from_source: bool
     default_build_type: str
+    default_manage_verbose: bool
     hosts: dict[str, RemoteHost]
 
 
@@ -76,17 +80,22 @@ def load_remote_config(path: Path) -> RemoteConfig:
         data = tomllib.load(f)
 
     defaults = data.get("defaults", {})
+    default_sync_projects = list(defaults["sync_projects"]) if "sync_projects" in defaults else None
     hosts: dict[str, RemoteHost] = {}
     for name, cfg in data.get("hosts", {}).items():
+        transport = cfg.get("transport", "ssh")
         hosts[name] = RemoteHost(
             name=name,
-            ssh=cfg["ssh"],
+            ssh=cfg.get("ssh", ""),
             os_name=cfg.get("os", "linux"),
-            workspace=cfg["workspace"],
+            workspace=cfg.get("workspace", str(WORKSPACE_DIR) if transport != "ssh" else ""),
+            transport=transport,
+            container=cfg.get("container"),
             python=cfg.get("python", "python3"),
             shell=cfg.get("shell", "bash"),
             has_gpu=bool(cfg.get("has_gpu", False)),
             gui_runner_port=int(cfg["gui_runner_port"]) if "gui_runner_port" in cfg else None,
+            sync_projects=list(cfg["sync_projects"]) if "sync_projects" in cfg else default_sync_projects,
             env={str(k): str(v) for k, v in cfg.get("env", {}).items()},
         )
     return RemoteConfig(
@@ -94,6 +103,7 @@ def load_remote_config(path: Path) -> RemoteConfig:
         default_dist=str(defaults.get("default_dist", "portable")),
         default_from_source=bool(defaults.get("default_from_source", True)),
         default_build_type=str(defaults.get("default_build_type", "Debug")),
+        default_manage_verbose=bool(defaults.get("default_manage_verbose", False)),
         hosts=hosts,
     )
 
@@ -118,14 +128,23 @@ def _env_prefix(host: RemoteHost, extra_env: dict[str, str] | None = None) -> st
 
 def _ssh_run(host: RemoteHost, remote_cmd: str, *, check: bool = True) -> int:
     full_cmd = f"{_env_prefix(host)}{remote_cmd}"
-    logger.info(f"[{host.name}] $ {full_cmd}")
-    if host.os_name == "win32":
+    if host.transport == "distrobox":
+        cmd = ["distrobox", "enter", host.container or host.name, "--", host.shell, "-lc", full_cmd]
+        logger.warning(f"[{host.name}] $ {shlex.join(cmd)}")
+        res = subprocess.run(cmd, check=check)
+    elif host.transport == "podman":
+        cmd = ["podman", "exec", host.container or host.name, host.shell, "-lc", full_cmd]
+        logger.warning(f"[{host.name}] $ {shlex.join(cmd)}")
+        res = subprocess.run(cmd, check=check)
+    elif host.os_name == "win32":
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
         cmd = ["ssh", host.ssh, f"{bash_exe} -s"]
         script = f"export PATH=/usr/bin:$PATH\n{full_cmd}\n"
+        logger.warning(f"[{host.name}] $ {shlex.join(cmd)} <<'EOF'\n{script}EOF")
         res = subprocess.run(cmd, input=script, text=True, check=check)
     else:
         cmd = ["ssh", host.ssh, full_cmd]
+        logger.warning(f"[{host.name}] $ {shlex.join(cmd)}")
         res = subprocess.run(cmd, check=check)
     return res.returncode
 
@@ -144,12 +163,55 @@ def _is_sync_excluded(rel_posix: str, name: str, excludes: list[str]) -> bool:
     return False
 
 
-def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
+def _compute_sync_excludes(
+    cfg: RemoteConfig,
+    host: RemoteHost,
+    only_projects: list[str] | None = None,
+    exclude_projects: list[str] | None = None,
+) -> list[str]:
+    excludes = list(cfg.sync_excludes)
+    effective_only = only_projects if only_projects is not None else host.sync_projects
+    if effective_only is not None:
+        allowed = {"ass"}
+        for p in effective_only:
+            allowed.add(p)
+            if not p.startswith("ass"):
+                allowed.add(f"ass-{p}")
+        for entry in WORKSPACE_DIR.iterdir():
+            if entry.is_dir() and (entry.name == "ass" or entry.name.startswith("ass-")):
+                if entry.name not in allowed:
+                    excludes.append(entry.name)
+    if exclude_projects:
+        for p in exclude_projects:
+            excludes.append(p)
+            if not p.startswith("ass"):
+                excludes.append(f"ass-{p}")
+    return excludes
+
+
+def sync_workspace(
+    cfg: RemoteConfig,
+    host: RemoteHost,
+    only_projects: list[str] | None = None,
+    exclude_projects: list[str] | None = None,
+) -> None:
     """
     Strictly ONE-WAY sync from local WORKSPACE_DIR to host.workspace:
     - Linux/macOS: rsync -az --delete
     - Windows (win32): clean remote source dirs then stream symlink-free tar.gz over SSH
     """
+    excludes = _compute_sync_excludes(cfg, host, only_projects, exclude_projects)
+    if host.transport != "ssh":
+        if Path(host.workspace).resolve() == WORKSPACE_DIR.resolve():
+            logger.info(f"[{host.name}] Skipping sync (container shares local workspace).")
+            return
+        cmd = ["rsync", "-az", "--delete"]
+        for excl in excludes:
+            cmd += ["--exclude", excl]
+        cmd += [f"{WORKSPACE_DIR}/", f"{host.workspace}/"]
+        logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
+        subprocess.run(cmd, check=True)
+        return
     if host.os_name == "win32":
         ws_q = shlex.quote(host.workspace)
         _ssh_run(
@@ -177,7 +239,7 @@ def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
                         if full_d.is_symlink():
                             skipped_symlinks += 1
                             continue
-                        if _is_sync_excluded(rel_d, d, cfg.sync_excludes):
+                        if _is_sync_excluded(rel_d, d, excludes):
                             continue
                         kept_dirs.append(d)
                     dirnames[:] = kept_dirs
@@ -187,7 +249,7 @@ def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
                         if full_f.is_symlink():
                             skipped_symlinks += 1
                             continue
-                        if _is_sync_excluded(rel_f, f, cfg.sync_excludes):
+                        if _is_sync_excluded(rel_f, f, excludes):
                             continue
                         tf.add(full_f, arcname=rel_f, recursive=False)
             p2.stdin.close()
@@ -208,7 +270,7 @@ def sync_workspace(cfg: RemoteConfig, host: RemoteHost) -> None:
         raise RuntimeError("rsync is required in PATH for one-way remote sync.")
 
     cmd = ["rsync", "-az", "--delete"]
-    for excl in cfg.sync_excludes:
+    for excl in excludes:
         cmd += ["--exclude", excl]
     if logger.isEnabledFor(logging.INFO):
         cmd.append("--itemize-changes")
@@ -222,6 +284,8 @@ def run_manage_via_gui_runner(
     manage_args: list[str],
     build_type: str,
     timeout_sec: int,
+    *,
+    manage_verbose: bool = False,
 ) -> None:
     if not host.gui_runner_port:
         raise RuntimeError(
@@ -231,7 +295,7 @@ def run_manage_via_gui_runner(
         raise ValueError("--timeout must be a positive integer when using --gui.")
 
     req_env = {"BUILD_TYPE": build_type}
-    if logger.isEnabledFor(logging.INFO):
+    if manage_verbose:
         req_env["VERBOSE"] = "1"
     payload = json.dumps({
         "args": manage_args,
@@ -267,6 +331,7 @@ def run_manage(
     extra_args: list[str],
     *,
     from_source: bool = False,
+    manage_verbose: bool = False,
     use_gui: bool = False,
     timeout_sec: int | None = None,
 ) -> None:
@@ -274,14 +339,14 @@ def run_manage(
     if from_source and action in ("setup", "build") and "--from-source" not in extra_args:
         manage_args.append("--from-source")
     manage_args.extend(extra_args)
-    if logger.isEnabledFor(logging.INFO) and "-v" not in manage_args and "--verbose" not in manage_args:
+    if manage_verbose and "-v" not in manage_args and "--verbose" not in manage_args:
         manage_args.append("-v")
     if action == "test" and not host.has_gpu and not use_gui and "--without-gpu" not in extra_args:
         manage_args.append("--without-gpu")
     if use_gui:
         if timeout_sec is None:
             raise ValueError("--timeout <seconds> is required when using --gui.")
-        run_manage_via_gui_runner(host, manage_args, build_type, timeout_sec)
+        run_manage_via_gui_runner(host, manage_args, build_type, timeout_sec, manage_verbose=manage_verbose)
         return
     remote_cmd = (
         f"cd {shlex.quote(host.workspace)}/ass && "
@@ -405,12 +470,16 @@ def main() -> None:
 
     p_sync = sub.add_parser("sync", help="One-way sync local workspace (with --delete) to host(s)")
     p_sync.add_argument("host", help="Host name from remote.toml or 'all'")
+    p_sync.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
+    p_sync.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
     p_run = sub.add_parser("run", help="Sync and run a manage.py action on host(s)")
     p_run.add_argument("host", help="Host name from remote.toml or 'all'")
     p_run.add_argument("action", help="manage.py action (doctor, configure, make, test, install, bundle, clean)")
     p_run.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
     p_run.add_argument("--no-sync", action="store_true", help="Skip rsync before running")
+    p_run.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
+    p_run.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
     p_run.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
     p_run.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
     p_run.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
@@ -425,6 +494,8 @@ def main() -> None:
     p_verify.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_verify.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_verify.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
+    p_verify.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
+    p_verify.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
     p_clean = sub.add_parser("clean-build", help="Wipe remote build/install dirs then run full verify")
     p_clean.add_argument("host", help="Host name from remote.toml or 'all'")
@@ -433,6 +504,8 @@ def main() -> None:
     p_clean.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_clean.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_clean.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
+    p_clean.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
+    p_clean.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
     p_vg = sub.add_parser("valgrind", help="Run unit tests under Valgrind/Memcheck on a Linux host")
     p_vg.add_argument("host", help="Linux host name from remote.toml")
@@ -468,7 +541,11 @@ def main() -> None:
         return
 
     if args.command == "sync":
-        _execute_across_hosts(_resolve_hosts(cfg, args.host), lambda h: sync_workspace(cfg, h), args.parallel)
+        _execute_across_hosts(
+            _resolve_hosts(cfg, args.host),
+            lambda h: sync_workspace(cfg, h, args.only_projects, args.exclude_projects),
+            args.parallel,
+        )
         return
 
     if args.command == "run":
@@ -479,7 +556,7 @@ def main() -> None:
 
         def _do_run(h: RemoteHost) -> None:
             if not args.no_sync:
-                sync_workspace(cfg, h)
+                sync_workspace(cfg, h, args.only_projects, args.exclude_projects)
             run_manage(
                 h,
                 args.action,
@@ -488,6 +565,7 @@ def main() -> None:
                 btype,
                 extra,
                 from_source=from_source,
+                manage_verbose=cfg.default_manage_verbose,
                 use_gui=args.gui,
                 timeout_sec=args.timeout,
             )
@@ -502,14 +580,23 @@ def main() -> None:
         is_clean = args.command == "clean-build"
 
         def _do_verify(h: RemoteHost) -> None:
-            sync_workspace(cfg, h)
+            sync_workspace(cfg, h, args.only_projects, args.exclude_projects)
             if is_clean:
-                run_manage(h, "clean", args.project, dist, btype, [])
+                run_manage(h, "clean", args.project, dist, btype, [], manage_verbose=cfg.default_manage_verbose)
                 _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/installs {shlex.quote(h.workspace)}/artifacts")
             for act in ("setup", "build", "test", "install"):
-                run_manage(h, act, args.project, dist, btype, [], from_source=from_source)
+                run_manage(
+                    h,
+                    act,
+                    args.project,
+                    dist,
+                    btype,
+                    [],
+                    from_source=from_source,
+                    manage_verbose=cfg.default_manage_verbose,
+                )
             _ssh_run(h, f"rm -rf {shlex.quote(h.workspace)}/artifacts")
-            run_manage(h, "bundle", args.project, dist, btype, ["--overwrite"])
+            run_manage(h, "bundle", args.project, dist, btype, ["--overwrite"], manage_verbose=cfg.default_manage_verbose)
             if args.fetch:
                 fetch_artifacts(h)
 

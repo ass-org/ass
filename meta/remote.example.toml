@@ -14,10 +14,21 @@
 
 [defaults]
 # Extra paths excluded during one-way sync (in addition to manifest ignore_dirs)
-sync_excludes = [".git", "__pycache__", "build", "build-lin", "build-mac", "build-win", "build-steamrt4", "artifacts", "installs", "prebuilts", "downloads", "dist", "external", "third_party"]
+sync_excludes = [".git", "__pycache__", "build-lin", "build-mac", "build-win", "build-steamrt4", "artifacts", "installs", "prebuilts", "downloads", "dist", "external", "third_party"]
 default_dist = "portable"
-default_from_source = true
+default_from_source = false
 default_build_type = "Debug"
+default_manage_verbose = true
+sync_projects = [
+  "ass-assets",
+  "ass-desktop",
+  "ass-mod-browser-source",
+  "ass-mod-projectm",
+  "ass-mod-skel-source",
+  "ass-packaging",
+  "ass-sdk",
+  "ass-tx",
+]
 
 [hosts.ass-d13]
 ssh = "ass-d13"
