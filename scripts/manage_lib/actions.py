@@ -16,7 +16,10 @@
 
 import logging
 import shutil
+import subprocess
 import sys
+import urllib.error
+from pathlib import Path
 
 from .build_helpers import get_project_install_dir
 from .dispatch import dispatch_build_to_projects, dispatch_to_projects, should_use_prebuilt
@@ -28,14 +31,15 @@ from .utils import (
     copy_dirs_with_excludes,
     create_tar_xz_archive,
     create_zip_archive,
+    download_file,
     ensure_artifact_destination,
+    extract_archive,
     format_ball_filename,
     get_project_dirname,
     git_check_rev_mismatch,
     git_clone,
     git_exact_tag,
     git_safe_checkout_and_pull,
-    try_download_and_extract_archive,
 )
 from .versioning import generate_project_version
 
@@ -110,6 +114,8 @@ def do_setup(context: AppContext) -> None:
             else:
                 git_check_rev_mismatch(proj_dir, proj.rev)
             continue
+        else:
+            logger.warning(f"[{proj.name}] is absent on disk (no {proj_dir})")
 
         # Case 2: Project is absent on disk.
         if should_use_prebuilt(context, proj):
@@ -134,9 +140,19 @@ def do_setup(context: AppContext) -> None:
                     kind="portable",
                 )
                 ball_url = f"{proj.ball_base}{ball_rel}{ext}"
-                if try_download_and_extract_archive(ball_url, prebuilt_proj_dir):
-                    fetched = True
-                    break
+                archive_path = (
+                    context.paths.workspace_dir / "ass" / "downloads" / ball_url.rsplit("/", 1)[-1]
+                )
+                try:
+                    download_file(ball_url, archive_path)
+                except (subprocess.CalledProcessError, urllib.error.URLError, OSError) as e:
+                    logger.warning(f"[{proj.name}] Failed to download prebuilt archive {ball_url}: {e}")
+                    continue
+
+                extract_archive(archive_path, prebuilt_proj_dir, strip_root=True)
+                logger.info(f"[{proj.name}] Extracted prebuilt archive into {prebuilt_proj_dir}")
+                fetched = True
+                break
             if fetched:
                 continue
 
@@ -218,9 +234,8 @@ def do_bundle(context: AppContext) -> None:
         )
         ref_dir = context.paths.workspace_dir / ("ass" if target == "all" else get_project_dirname(ref_proj.name))
         effective_rev = git_exact_tag(ref_dir) or ref_proj.rev
-        artifact_name = format_ball_filename(ref_proj, "any", "any", "sources", rev_override=effective_rev)
-        if target == "all":
-            artifact_name = artifact_name.replace(f"ass-{ref_proj.name}-", "ass-all-")
+        prefix = "ass" if target == "all" else get_project_dirname(ref_proj.name)
+        artifact_name = f"{prefix}-{effective_rev}-sources"
 
         out_dir = context.paths.artifacts_dir / artifact_name
         fmt = getattr(context.options, "format", None) or "tar.xz"

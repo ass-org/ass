@@ -43,13 +43,17 @@ def should_use_prebuilt(context: AppContext, proj: ProjectConfig) -> bool:
     Decide whether a missing dependency should be fetched as a prebuilt archive
     instead of cloned from git.
     """
-    if context.options.from_source:
-        return False
-    if context.options.dist == "distro":
-        return False
     # Never use a prebuilt for the target project itself (unless target is "all")
     if context.options.project == proj.name:
+        logger.warning(f"for {proj.name}? No because we are on the target project itself")
         return False
+    if context.options.from_source:
+        logger.warning(f"for {proj.name}? No because --from-source flag")
+        return False
+    if context.options.dist == "distro":
+        logger.warning(f"for {proj.name}? No because --dist=distro")
+        return False
+    logger.warning(f"for {proj.name}? Yes")
     return True
 
 

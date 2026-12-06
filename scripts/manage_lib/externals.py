@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 
 from .model import AppContext
-from .utils import download_file
+from .utils import download_file, extract_archive
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +59,7 @@ def _setup_zip_external(name: str, url: str, dest_dir: Path, dl_dir: Path, sha25
     archive = dl_dir / f"{name}.zip"
     download_file(url, archive, sha256=sha256)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive, "r") as zf:
-        zf.extractall(dest_dir)
+    extract_archive(archive, dest_dir)
     logger.info(f"[externals] Extracted {name} -> {dest_dir}")
 
 

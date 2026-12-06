@@ -177,7 +177,7 @@ def download_file(url: str, dest: Path, *, sha256: str = "") -> None:
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp_dest = dest.parent / f"unverified-{dest.name}"
-    logger.info(f"Downloading {url} -> {dest.name}")
+    logger.warning(f"Downloading {url} -> {dest}")
     try:
         if shutil.which("curl"):
             subprocess.run(["curl", "-fsSL", "-o", str(tmp_dest), url], check=True)
@@ -190,52 +190,31 @@ def download_file(url: str, dest: Path, *, sha256: str = "") -> None:
         raise
 
 
-def try_download_and_extract_archive(url: str, dest_dir: Path) -> bool:
-    """
-    Download a prebuilt archive (.tar.xz or .zip) and extract it into dest_dir,
-    stripping a single top-level wrapper directory if present.
-    Returns True on success, False if not found (404) or unreachable (chicken-and-egg fallback).
-    """
-    is_tar_xz = url.endswith(".tar.xz")
-    suffix = ".tar.xz" if is_tar_xz else ".zip"
-    logger.info(f"Trying prebuilt archive: {url}")
-    try:
-        with urllib.request.urlopen(url, timeout=15) as resp:
-            if resp.status != 200:
-                logger.warning(f"Prebuilt archive returned HTTP {resp.status}: {url}")
-                return False
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(resp.read())
-                tmp_path = Path(tmp.name)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            logger.warning(f"Prebuilt archive not found (404): {url}")
+def extract_archive(archive: Path, dest_dir: Path, *, strip_root: bool = False) -> None:
+    """Extract a .zip or .tar.* archive into dest_dir, optionally stripping a single top-level directory."""
+    is_zip = archive.suffix.lower() == ".zip"
+
+    def _extract_to(target: Path) -> None:
+        target.mkdir(parents=True, exist_ok=True)
+        if is_zip:
+            with zipfile.ZipFile(archive, "r") as zf:
+                zf.extractall(target)
         else:
-            logger.warning(f"HTTP error {e.code} fetching prebuilt archive: {url}")
-        return False
-    except urllib.error.URLError as e:
-        logger.warning(f"Network error fetching prebuilt archive ({e.reason}): {url}")
-        return False
+            with tarfile.open(archive, "r:*") as tf:
+                tf.extractall(target, filter="tar")
 
-    try:
-        with tempfile.TemporaryDirectory() as extract_tmp:
-            extract_root = Path(extract_tmp)
-            if is_tar_xz:
-                with tarfile.open(tmp_path, "r:xz") as tf:
-                    tf.extractall(extract_root, filter="tar")
-            else:
-                with zipfile.ZipFile(tmp_path, "r") as zf:
-                    zf.extractall(extract_root)
+    if not strip_root:
+        _extract_to(dest_dir)
+        return
 
-            entries = list(extract_root.iterdir())
-            src_root = entries[0] if (len(entries) == 1 and entries[0].is_dir()) else extract_root
-            if dest_dir.exists():
-                shutil.rmtree(dest_dir)
-            shutil.copytree(src_root, dest_dir, symlinks=True)
-        logger.info(f"Extracted prebuilt archive into {dest_dir}")
-        return True
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as extract_tmp:
+        extract_root = Path(extract_tmp)
+        _extract_to(extract_root)
+        entries = list(extract_root.iterdir())
+        src_root = entries[0] if (len(entries) == 1 and entries[0].is_dir()) else extract_root
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        shutil.copytree(src_root, dest_dir, symlinks=True)
 
 
 def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | None = None) -> None:

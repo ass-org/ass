@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import AppContext
-from .utils import download_file
+from .utils import download_file, extract_archive
 
 logger = logging.getLogger(__name__)
 
@@ -74,12 +74,8 @@ def _extract_archive(archive: Path, out_dir: Path, patterns: list[str]) -> None:
     lower = archive.name.lower()
     with tempfile.TemporaryDirectory() as raw_tmp:
         raw_root = Path(raw_tmp)
-        if lower.endswith(".zip"):
-            with zipfile.ZipFile(archive, "r") as zf:
-                zf.extractall(raw_root)
-        elif lower.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
-            with tarfile.open(archive, "r:*") as tf:
-                tf.extractall(raw_root, filter="tar")
+        if lower.endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+            extract_archive(archive, raw_root)
         else:
             raise RuntimeError(f"Unsupported archive format for third_party: {archive.name}")
 
