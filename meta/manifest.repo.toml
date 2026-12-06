@@ -1,7 +1,7 @@
 [project_defaults]
 ball_base = "https://ass-project.org/pub/dist"
 ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}"
-repo_base = "https://ass-project.org/cgit"
+repo_base = "https://ass-project.org/git"
 pkg_rev = "1"
 ignore_dirs = [".git", "__pycache__", "build", "build-lin", "build-mac", "build-win", "downloads", "artifacts", "prebuilts", "installs"]
 
