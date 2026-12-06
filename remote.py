@@ -482,7 +482,17 @@ def main() -> None:
     p_sync.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
     p_sync.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
-    p_run = sub.add_parser("run", help="Sync and run a manage.py action on host(s)")
+    for act in ("doctor", "setup", "build", "test", "install", "bundle", "clean"):
+        p_act = sub.add_parser(act, help=f"Forward 'manage.py {act}' to host(s)")
+        p_act.add_argument("host", help="Host name from remote.toml or 'all'")
+        p_act.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
+        p_act.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
+        p_act.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
+        p_act.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
+        p_act.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
+        p_act.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
+
+    p_run = sub.add_parser("run", help="[Legacy] Sync-free alias to forward a manage.py action to host(s)")
     p_run.add_argument("host", help="Host name from remote.toml or 'all'")
     p_run.add_argument("action", help="manage.py action (doctor, configure, make, test, install, bundle, clean)")
     p_run.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
@@ -556,7 +566,8 @@ def main() -> None:
         )
         return
 
-    if args.command == "run":
+    if args.command in ("run", "doctor", "setup", "build", "test", "install", "bundle", "clean"):
+        act_name = args.action if args.command == "run" else args.command
         dist = args.dist or cfg.default_dist
         from_source = cfg.default_from_source if args.from_source is None else args.from_source
         btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
@@ -565,7 +576,7 @@ def main() -> None:
         def _do_run(h: RemoteHost) -> None:
             run_manage(
                 h,
-                args.action,
+                act_name,
                 args.project,
                 dist,
                 btype,

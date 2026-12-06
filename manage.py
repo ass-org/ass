@@ -41,6 +41,7 @@ from manage_lib.actions import (
     do_setup,
     do_test,
     do_tree,
+    do_verify,
     do_version,
 )
 from manage_lib.manifest import load_manifest
@@ -173,6 +174,8 @@ def main() -> None:
 
     p_test = action_subparsers.add_parser("test", help="Run test suites")
     _add_common_action_args(p_test, default_project="desktop", with_build_type=True)
+    p_test.add_argument("--valgrind", action="store_true", help="Run unit tests under Valgrind/Memcheck (Linux)")
+    p_test.add_argument("--functional", action="store_true", help="Run real-GPU functional test suite")
     p_test.add_argument("--without-gpu", action="store_true", help="Only run tests that do not require a GPU")
     p_test.set_defaults(func=do_test)
 
@@ -196,6 +199,11 @@ def main() -> None:
         help="Output format: zip, tar.xz, or uncompressed dir (default: tar.xz for source-only, zip otherwise)",
     )
     p_bundle.set_defaults(func=do_bundle)
+
+    p_verify = action_subparsers.add_parser("verify", help="Run setup -> build -> test -> install -> bundle")
+    _add_common_action_args(p_verify, default_project="desktop", with_from_source=True, with_build_type=True)
+    p_verify.add_argument("--clean", action="store_true", help="Wipe build/install/artifacts dirs before running")
+    p_verify.set_defaults(func=do_verify)
 
     options = parser.parse_args()
 

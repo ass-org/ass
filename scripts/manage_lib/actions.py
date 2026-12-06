@@ -55,7 +55,45 @@ def do_build(context: AppContext) -> None:
 
 
 def do_test(context: AppContext) -> None:
+    if getattr(context.options, "valgrind", False):
+        if context.host.sys_platform != "linux":
+            raise RuntimeError(f"--valgrind is only supported on Linux (got {context.host.sys_platform})")
+        target = context.options.project
+        dirname = "ass" if target == "ass" else get_project_dirname(target)
+        bdir = context.paths.workspace_dir / dirname / "build-lin" / context.options.build_type
+        run_cmd(context.paths.workspace_dir / dirname, ["meson", "test", "-C", str(bdir), "--wrap=valgrind", "-v"])
+        return
+    if getattr(context.options, "functional", False):
+        desktop_dir = context.paths.workspace_dir / "ass-desktop"
+        out_dir = context.paths.artifacts_dir / "functional"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        btype = context.options.build_type
+        if context.host.sys_platform == "win32":
+            ass_bin = desktop_dir / "build-win" / "out" / btype / "ass.exe"
+        elif context.host.sys_platform == "darwin":
+            ass_bin = desktop_dir / "build-mac" / btype / "ass"
+        else:
+            ass_bin = desktop_dir / "build-lin" / btype / "ass"
+        run_cmd(
+            desktop_dir,
+            [sys.executable, "tests/functional/run_functional_tests.py", "--out-dir", str(out_dir), "--ass-bin", str(ass_bin)],
+        )
+        return
     dispatch_to_projects(context, "test", build_only=True)
+
+
+def do_verify(context: AppContext) -> None:
+    if getattr(context.options, "clean", False):
+        do_clean(context)
+        for d in (context.paths.installs_dir, context.paths.artifacts_dir):
+            if d.exists():
+                shutil.rmtree(d)
+    do_setup(context)
+    do_build(context)
+    do_test(context)
+    do_install(context)
+    context.options.overwrite = True
+    do_bundle(context)
 
 
 def do_codesign(context: AppContext) -> None:
