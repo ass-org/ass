@@ -72,6 +72,15 @@ def dispatch_to_projects(
     ordered_projects = context.manifest.resolve_order(target, build_only=build_only)
     ran_any = False
 
+    build_names = {p.name for p in ordered_projects}
+    for proj in context.manifest.resolve_order(target, build_only=False):
+        if proj.name not in build_names:
+            dirname = get_project_dirname(proj.name)
+            proj_dir = context.paths.workspace_dir / dirname
+            prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+            if not proj_dir.is_dir() and prebuilt_proj_dir.is_dir():
+                logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir} (headers/runtime).")
+
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
@@ -107,6 +116,15 @@ def dispatch_build_to_projects(context: AppContext) -> bool:
     ordered_projects = context.manifest.resolve_order(target, build_only=True)
     configure_only_flag = bool(getattr(context.options, "configure_only", False))
     ran_any = False
+
+    build_names = {p.name for p in ordered_projects}
+    for proj in context.manifest.resolve_order(target, build_only=False):
+        if proj.name not in build_names:
+            dirname = get_project_dirname(proj.name)
+            proj_dir = context.paths.workspace_dir / dirname
+            prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+            if not proj_dir.is_dir() and prebuilt_proj_dir.is_dir():
+                logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir} (headers/runtime).")
 
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
