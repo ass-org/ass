@@ -40,6 +40,7 @@ from .utils import (
     git_clone,
     git_exact_tag,
     git_safe_checkout_and_pull,
+    run_cmd,
 )
 from .versioning import generate_project_version
 
@@ -94,6 +95,132 @@ def do_verify(context: AppContext) -> None:
     do_install(context)
     context.options.overwrite = True
     do_bundle(context)
+
+
+def do_lint(context: AppContext) -> None:
+    opts = context.options
+    if getattr(opts, "install_hooks", False):
+        ass_manage = context.paths.workspace_dir / "ass" / "manage.py"
+        repos = [context.paths.workspace_dir / "ass"] + [
+            context.paths.workspace_dir / get_project_dirname(p.name)
+            for p in context.manifest.resolve_order("all", build_only=False)
+        ]
+        for repo in repos:
+            hooks_dir = repo / ".git" / "hooks"
+            if not hooks_dir.is_dir():
+                continue
+            proj_arg = "ass" if repo.name == "ass" else repo.name.removeprefix("ass-")
+            hook_path = hooks_dir / "pre-commit"
+            hook_path.write_text(
+                f"#!/usr/bin/env bash\nset -euo pipefail\nexec python3 {ass_manage} lint {proj_arg} --licenses --vulture\n",
+                encoding="utf-8",
+            )
+            hook_path.chmod(0o755)
+            logger.info(f"[lint] Installed pre-commit hook -> {hook_path}")
+        return
+
+    run_all = not any((opts.cppcheck, opts.clang_tidy, opts.clang_format, opts.dead_code, opts.vulture, opts.licenses))
+    target = opts.project
+    ass_dir = context.paths.workspace_dir / "ass"
+    target_dirs = (
+        [context.paths.workspace_dir / "ass"]
+        + [
+            context.paths.workspace_dir / get_project_dirname(p.name)
+            for p in context.manifest.resolve_order("all", build_only=False)
+            if (context.paths.workspace_dir / get_project_dirname(p.name)).is_dir()
+        ]
+        if target == "all"
+        else [context.paths.workspace_dir / ("ass" if target == "ass" else get_project_dirname(target))]
+    )
+
+    if run_all or opts.cppcheck:
+        if shutil.which("cppcheck"):
+            for d in target_dirs:
+                src_subdirs = [str(d / sub) for sub in ("src", "include", "platform", "mods") if (d / sub).is_dir()]
+                if src_subdirs:
+                    run_cmd(d, ["cppcheck", "--enable=warning", "--suppress=normalCheckLevelMaxBranches", "--quiet", *src_subdirs])
+        elif opts.cppcheck:
+            raise FileNotFoundError("cppcheck not found in PATH")
+        else:
+            logger.warning("[lint] cppcheck not found; skipping.")
+
+    if run_all or opts.clang_tidy:
+        if shutil.which("clang-tidy"):
+            for d in target_dirs:
+                cc_json = d / "build-lin" / opts.build_type / "compile_commands.json"
+                if cc_json.is_file():
+                    c_files = [str(p) for p in (d / "src").rglob("*.c")] if (d / "src").is_dir() else []
+                    if c_files:
+                        run_cmd(d, ["clang-tidy", "-p", str(cc_json.parent), *c_files])
+        elif opts.clang_tidy:
+            raise FileNotFoundError("clang-tidy not found in PATH")
+        else:
+            logger.warning("[lint] clang-tidy not found; skipping.")
+
+    if run_all or opts.clang_format:
+        if shutil.which("clang-format"):
+            for d in target_dirs:
+                if not opts.clang_format and not (d / ".clang-format").is_file():
+                    continue
+                c_files = [
+                    str(p)
+                    for sub in ("src", "include", "platform", "mods")
+                    if (d / sub).is_dir()
+                    for p in (d / sub).rglob("*")
+                    if p.suffix.lower() in (".c", ".h", ".cpp", ".hpp")
+                ]
+                if c_files:
+                    run_cmd(d, ["clang-format", "--dry-run", "--Werror", *c_files])
+        elif opts.clang_format:
+            raise FileNotFoundError("clang-format not found in PATH")
+        else:
+            logger.warning("[lint] clang-format not found; skipping.")
+
+    if run_all or opts.vulture:
+        if shutil.which("vulture"):
+            py_targets = [str(d / "scripts") for d in target_dirs if (d / "scripts").is_dir()]
+            if (ass_dir / "manage.py").is_file() and (target == "all" or target == "ass"):
+                py_targets += [str(ass_dir / "manage.py"), str(ass_dir / "remote.py")]
+            if py_targets:
+                run_cmd(ass_dir, ["vulture", *py_targets])
+        elif opts.vulture:
+            raise FileNotFoundError("vulture not found in PATH")
+        else:
+            logger.warning("[lint] vulture not found; skipping.")
+
+    if getattr(opts, "dead_code", False):
+        if context.host.sys_platform != "linux":
+            raise RuntimeError("--dead-code is only supported on Linux")
+        import os
+        import tempfile
+        from .build_helpers import resolve_dep_dir
+        env = os.environ.copy()
+        pc_paths: list[str] = []
+        for dep in ("sdl", "sdk", "ffmpeg"):
+            dep_dir = resolve_dep_dir(context, dep)
+            if dep_dir:
+                for sub in ("lib/pkgconfig", "lib64/pkgconfig"):
+                    pc = dep_dir / sub
+                    if pc.is_dir():
+                        pc_paths.append(str(pc))
+        if pc_paths:
+            prev = env.get("PKG_CONFIG_PATH", "")
+            env["PKG_CONFIG_PATH"] = os.pathsep.join([*pc_paths, *([prev] if prev else [])])
+        for d in target_dirs:
+            if not (d / "meson.build").is_file():
+                continue
+            with tempfile.TemporaryDirectory() as tmp_bld:
+                run_cmd(d, [
+                    "meson", "setup", tmp_bld,
+                    "-Dc_args=-ffunction-sections -fdata-sections",
+                    "-Dcpp_args=-ffunction-sections -fdata-sections",
+                    "-Dc_link_args=-Wl,--gc-sections,--print-gc-sections",
+                    "-Dcpp_link_args=-Wl,--gc-sections,--print-gc-sections",
+                ], env=env)
+                run_cmd(d, ["ninja", "-C", tmp_bld], env=env)
+
+    if run_all or opts.licenses:
+        run_cmd(ass_dir, [sys.executable, str(ass_dir / "scripts" / "add_license_header.py"), "--check-only", *(str(d) for d in target_dirs)])
 
 
 def do_codesign(context: AppContext) -> None:

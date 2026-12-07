@@ -38,6 +38,7 @@ from manage_lib.actions import (
     do_codesign,
     do_doctor,
     do_install,
+    do_lint,
     do_setup,
     do_test,
     do_tree,
@@ -204,6 +205,17 @@ def main() -> None:
     _add_common_action_args(p_verify, default_project="desktop", with_from_source=True, with_build_type=True)
     p_verify.add_argument("--clean", action="store_true", help="Wipe build/install/artifacts dirs before running")
     p_verify.set_defaults(func=do_verify)
+
+    p_lint = action_subparsers.add_parser("lint", help="Run static analysis, dead-code, and license checks")
+    _add_common_action_args(p_lint, default_project="desktop", with_build_type=True)
+    p_lint.add_argument("--cppcheck", action="store_true", help="Run cppcheck (C/C++ static analysis & unused functions)")
+    p_lint.add_argument("--clang-tidy", action="store_true", help="Run clang-tidy using Meson compile_commands.json")
+    p_lint.add_argument("--clang-format", action="store_true", help="Run clang-format --dry-run --Werror")
+    p_lint.add_argument("--dead-code", action="store_true", help="Run linker-based dead-code detection (Linux)")
+    p_lint.add_argument("--vulture", action="store_true", help="Run vulture (Python dead-code detection)")
+    p_lint.add_argument("--licenses", action="store_true", help="Run add_license_header.py --check-only")
+    p_lint.add_argument("--install-hooks", action="store_true", help="Install git pre-commit hooks across workspace repos")
+    p_lint.set_defaults(func=do_lint)
 
     options = parser.parse_args()
 
