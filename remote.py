@@ -209,7 +209,7 @@ def sync_workspace(
         for excl in excludes:
             cmd += ["--exclude", excl]
         cmd += [f"{WORKSPACE_DIR}/", f"{host.workspace}/"]
-        logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
+        logger.warning(f"[{host.name}] $ {shlex.join(cmd)}")
         subprocess.run(cmd, check=True)
         return
     if host.os_name == "win32":
@@ -223,7 +223,7 @@ def sync_workspace(
         )
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
         extract_cmd = f'{bash_exe} -c "tar -xzf - -C {host.workspace}"'
-        logger.info(f"[{host.name}] $ <tarfile stream (no symlinks)> | ssh {host.ssh} {extract_cmd}")
+        logger.warning(f"[{host.name}] $ <tarfile stream (no symlinks)> | ssh {host.ssh} {extract_cmd}")
         p2 = subprocess.Popen(["ssh", host.ssh, extract_cmd], stdin=subprocess.PIPE)
         skipped_symlinks = 0
         try:
@@ -275,7 +275,7 @@ def sync_workspace(
     if logger.isEnabledFor(logging.INFO):
         cmd.append("--itemize-changes")
     cmd += [f"{WORKSPACE_DIR}/", f"{host.ssh}:{host.workspace}/"]
-    logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
+    logger.warning(f"[{host.name}] $ {shlex.join(cmd)}")
     subprocess.run(cmd, check=True)
 
 
@@ -361,7 +361,7 @@ def _fetch_remote_dir(host: RemoteHost, remote_dir: str, local_dir: Path, *, del
     if host.os_name == "win32":
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
         remote_tar = f'{bash_exe} -c "tar -czf - -C {remote_dir} ."'
-        logger.info(f"[{host.name}] $ ssh {host.ssh} {remote_tar} | tar -xzf - -C {local_dir}")
+        logger.warning(f"[{host.name}] $ ssh {host.ssh} {remote_tar} | tar -xzf - -C {local_dir}")
         p1 = subprocess.Popen(["ssh", host.ssh, remote_tar], stdout=subprocess.PIPE)
         p2 = subprocess.Popen(["tar", "-xzf", "-", "-C", str(local_dir)], stdin=p1.stdout)
         if p1.stdout:
@@ -375,7 +375,7 @@ def _fetch_remote_dir(host: RemoteHost, remote_dir: str, local_dir: Path, *, del
     if delete:
         cmd.append("--delete")
     cmd += [f"{host.ssh}:{remote_dir}/", f"{local_dir}/"]
-    logger.info(f"[{host.name}] $ {shlex.join(cmd)}")
+    logger.warning(f"[{host.name}] $ {shlex.join(cmd)}")
     subprocess.run(cmd, check=check)
 
 
