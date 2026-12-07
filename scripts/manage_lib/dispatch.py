@@ -16,6 +16,7 @@
 
 import importlib.util
 import logging
+import re
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -52,6 +53,9 @@ def should_use_prebuilt(context: AppContext, proj: ProjectConfig) -> bool:
         return False
     if context.options.dist == "distro":
         logger.warning(f"for {proj.name}? No because --dist=distro")
+        return False
+    if not re.match(r"^v\d+\.\d+\.\d+(?:[.-].+)?$", proj.rev):
+        logger.warning(f"for {proj.name}? No because rev '{proj.rev}' is not a release tag")
         return False
     logger.warning(f"for {proj.name}? Yes")
     return True
