@@ -264,11 +264,13 @@ def configure_native_project(
         else:
             run_cmd(proj_dir, ["meson", "setup", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}", *san_args, *cov_args, *fp_meson])
     elif plat == "darwin":
-        final_targets = target_enricher(context, targets) if target_enricher else targets
-        generate_xcode_project(proj_dir, get_project_dirname(proj.name), final_targets)
+        if targets:
+            final_targets = target_enricher(context, targets) if target_enricher else targets
+            generate_xcode_project(proj_dir, get_project_dirname(proj.name), final_targets)
     elif plat == "win32":
-        final_targets = target_enricher(context, targets) if target_enricher else targets
-        generate_msbuild_project(proj_dir, get_project_dirname(proj.name), final_targets)
+        if targets:
+            final_targets = target_enricher(context, targets) if target_enricher else targets
+            generate_msbuild_project(proj_dir, get_project_dirname(proj.name), final_targets)
     else:
         raise RuntimeError(f"Unsupported platform for configure: {plat}")
 
