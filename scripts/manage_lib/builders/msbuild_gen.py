@@ -94,7 +94,7 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
 
         def _cfg_item_def(cfg_name: str) -> str:
             is_dbg = cfg_name == "Debug"
-            cfg_defs = [*base_defines, *(["_DEBUG", "ASS_DEV_BUILD=1"] if is_dbg else ["NDEBUG"])]
+            cfg_defs = [*base_defines, *(["_DEBUG"] if is_dbg else ["NDEBUG"])]
             defs_str = ";".join(cfg_defs) + ";%(PreprocessorDefinitions)"
             opt = "Disabled" if is_dbg else "MaxSpeed"
             rt_lib = "MultiThreadedDebugDLL" if is_dbg else "MultiThreadedDLL"

@@ -222,7 +222,7 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
 
         exec_prefix = "lib" if kind in ("shared_lib", "static_lib") else ""
         for cid, cname, opt, cfg_defs in (
-            (t_dbg_id, "Debug", "0", ["ASS_DEV_BUILD=1"]),
+            (t_dbg_id, "Debug", "0", []),
             (t_rel_id, "RelWithDebInfo", "s", ["NDEBUG=1"]),
         ):
             all_defs = ", ".join([_q("$(inherited)"), *(_q(d) for d in base_defines + cfg_defs)])

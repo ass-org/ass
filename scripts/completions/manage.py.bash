@@ -1,3 +1,18 @@
+# This file is part of ASS.
+#
+# ASS is free software: you can redistribute it and/or modify it under the terms of the Affero GNU
+# General Public License as published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# ASS is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+# the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the Affero GNU
+# General Public License for more details.
+#
+# You should have received a copy of the Affero GNU General Public License along with ASS.
+# If not, see <https://www.gnu.org/licenses/>
+#
+# Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
+
 # Bash completion for ass/manage.py
 
 _ass_manifest_projects() {
@@ -13,7 +28,7 @@ _ass_manage_py() {
         cword=$COMP_CWORD
     }
 
-    local actions="doctor setup tree version clean build test codesign install bundle verify lint docs qa package"
+    local actions="build bundle clean codesign docs doctor install lint package profile qa setup test tree verify version"
     local global_opts="-h --help -v --verbose"
 
     local action=""
@@ -54,13 +69,16 @@ _ass_manage_py() {
         local opts="-h --help -v --verbose"
         case "$action" in
             setup)
-                opts+=" --dist --from-source --repos-only"
+                opts+=" --dist --from-source --repos-only --sync"
                 ;;
-            build|install|codesign|clean|version)
+            build)
+                opts+=" --dist --from-source --build-type --jobs --configure-only --sanitize --tracy"
+                ;;
+            install|codesign|clean|version)
                 opts+=" --dist --install-prefix"
                 ;;
             test)
-                opts+=" --dist --without-gpu --valgrind --functional --stress"
+                opts+=" --dist --without-gpu --valgrind --functional --stress --sanitize --coverage"
                 ;;
             bundle)
                 opts+=" --dist --source-only-bundle --format --overwrite"
@@ -69,7 +87,7 @@ _ass_manage_py() {
                 opts+=" --dist --from-source --clean --without-gpu"
                 ;;
             lint)
-                opts+=" --clang-format --clang-tidy --cppcheck --vulture --licenses --staged --install-hooks"
+                opts+=" --clang-format --clang-tidy --cppcheck --vulture --licenses --abi --staged --install-hooks"
                 ;;
             qa)
                 opts+=" --sbom --spdx --sloccount --wide --details"
@@ -77,8 +95,11 @@ _ass_manage_py() {
             package)
                 opts+=" --debian --ubuntu --fedora --arch --gentoo --opensuse --alpine --distro-version --pkg-version"
                 ;;
+            profile)
+                opts+=" --perf --tracy --freq --out --build-type"
+                ;;
             doctor)
-                opts+=" --dist --skip-build-checks"
+                opts+=" --dist --skip-build-checks --dev"
                 ;;
         esac
         COMPREPLY=($(compgen -W "$opts" -- "$cur"))

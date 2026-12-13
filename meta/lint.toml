@@ -1,0 +1,17 @@
+# Lint tool configuration for manage.py lint
+
+[vulture]
+# Dynamic manage_hooks.py entrypoints + stdlib ZipInfo attributes flagged by static AST analysis
+ignore_names = [
+    "do_doctor",
+    "do_setup",
+    "do_configure",
+    "do_make",
+    "do_build",
+    "do_test",
+    "do_install",
+    "do_bundle",
+    "do_clean",
+    "create_system",
+    "external_attr",
+]

@@ -1,0 +1,14 @@
+Source: ass-assets
+Section: video
+Priority: optional
+Maintainer: ludolpif <ludolpif@ass-project.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/ass-project/ass
+Rules-Requires-Root: no
+
+Package: ass-assets
+Architecture: all
+Depends: ${misc:Depends}
+Description: ASS (Advanced Streaming Software) - Runtime UI assets and fonts
+ This package contains the UI 9-slice packs and fonts required by ASS.

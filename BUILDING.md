@@ -90,7 +90,7 @@ DESTDIR=/path/to/pkgroot ass/manage.py install desktop --dist=distro --build-typ
 
 | `--dist` value | External Libraries | Install Layout | Artifact Kind |
 | --- | --- | --- | --- |
-| **`portable`** *(default)* | Bundled (`SDL3`, `FFmpeg`, `SDL3_shadercross`; system `SDL3` on SteamRT4) | Self-contained directory with `portable.txt` (`install/<project>/`) | `-portable.{zip,tar.xz}` |
+| **`portable`** *(default)* | Bundled (`SDL3`, `FFmpeg`; system `SDL3` on SteamRT4; `glslang-tools` build-dep on Linux for `.spv`) | Self-contained directory with `portable.txt` (`install/<project>/`) | `-portable.{zip,tar.xz}` |
 | **`installer`** | Bundled (`.dll` / `.framework`) | System install layout without `portable.txt` (`%APPDATA%` / `~/Library`) | `-installer.*` |
 | **`distro`** | System libraries via `pkg-config` (`ass-sdl`/`ass-ffmpeg`/`externals.toml` skipped) | FHS `/usr` + `DESTDIR` via `meson install` | Handled by distro packager (`deb`/`rpm`/etc.) |
 
@@ -147,5 +147,13 @@ For multi-OS development over SSH (Linux, macOS, Windows), copy `meta/remote.exa
 ass/remote.py -v ass-d13 sync
 ass/remote.py -v ass-d13 verify desktop
 ass/remote.py -v ass-d13 build desktop --dist=distro
-ass/remote.py -v ass-d13 valgrind desktop
+ass/remote.py -v ass-d13 test desktop --valgrind
+```
+
+## Workspace Code Search
+
+To grep across all `ass*` repositories in the workspace (tracked + untracked non-ignored files only, skipping `build-*`, `prebuilt`, etc.):
+
+```bash
+ass/scripts/code_search.sh -E 'SDL_App(Init|Event|Iterate|Quit)'
 ```

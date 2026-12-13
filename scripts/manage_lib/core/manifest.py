@@ -86,7 +86,6 @@ def load_manifest(manifest_dir: Path) -> Manifest:
             type=cfg.get("type", ""),
             rev=cfg.get("rev", "main"),
             distributable=bool(cfg.get("distributable", True)),
-            macos_universal=bool(cfg.get("macos_universal", False)),
             depends_on=_parse_dependencies(cfg.get("depends_on", [])),
         )
         for name, cfg in data.get("projects", {}).items()

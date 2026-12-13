@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 from ..builders.build_helpers import build_output_dir, get_project_install_dir, resolve_dep_dir
-from ..ass.externals import external_os_dir
 from ..core.model import AppContext
 
 
@@ -176,33 +175,6 @@ def stage_ffmpeg_runtime(context: AppContext, dst_dir: Path) -> None:
                 shutil.copy2(lib, dst, follow_symlinks=False)
 
 
-def stage_shadercross_runtime(context: AppContext, dst_dir: Path) -> None:
-    """Copy shipped SDL3_shadercross runtime libraries into dst_dir for non-distro builds."""
-    if context.options.dist == "distro":
-        return
-    sc_root = external_os_dir(context) / "sdl3_shadercross"
-    if not sc_root.is_dir():
-        return
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    plat = context.host.sys_platform
-    if plat in ("linux", "steamrt"):
-        patterns = ("libSDL3_shadercross*.so*", "libspirv-cross*.so*", "libdxcompiler*.so*")
-    elif plat == "darwin":
-        patterns = ("libSDL3_shadercross*.dylib", "libspirv-cross*.dylib", "libdxcompiler*.dylib")
-    elif plat == "win32":
-        patterns = ("SDL3_shadercross.dll", "spirv-cross-c-shared.dll", "dxcompiler.dll", "dxil.dll")
-    else:
-        return
-    for pat in patterns:
-        for lib in sc_root.rglob(pat):
-            if not (lib.is_file() or lib.is_symlink()):
-                continue
-            dst = dst_dir / lib.name
-            if dst.exists() or dst.is_symlink():
-                dst.unlink()
-            shutil.copy2(lib, dst, follow_symlinks=False)
-
-
 def stage_data_tree(src_data_dir: Path, dst_dir: Path, *, create_portable_marker: bool = True) -> None:
     """Copy a project's data/ tree into dst_dir/data/ and create ASS runtime directories."""
     dst_data = dst_dir / "data"
@@ -274,15 +246,39 @@ def stage_portable_launchers(dst_dir: Path, *, is_windows: bool) -> None:
 
 
 def generate_trusted_mods_manifest(mods_dir: Path, out_json_path: Path) -> None:
-    """Hash all mod shared libraries under mods_dir into a SHA-256 trusted_mods.json manifest."""
-    entries: dict[str, str] = {}
+    """Hash installed mod primaries and companions under mods_dir into trusted_mods.json (schema_version 1)."""
+    trusted: list[dict[str, str]] = []
     if mods_dir.is_dir():
-        for lib in sorted(mods_dir.rglob("*")):
-            if lib.is_file() and lib.suffix in (".so", ".dylib", ".dll"):
-                rel = lib.relative_to(mods_dir).as_posix()
-                entries[rel] = hashlib.sha256(lib.read_bytes()).hexdigest()
+        for mod_dir in sorted(p for p in mods_dir.iterdir() if p.is_dir()):
+            mname = mod_dir.name
+            primary_names = (f"{mname}.dll", f"lib{mname}.so", f"{mname}.so", f"lib{mname}.dylib", f"{mname}.dylib")
+            primary = next((mod_dir / n for n in primary_names if (mod_dir / n).is_file()), None)
+            if not primary:
+                continue
+            sha = hashlib.sha256(primary.read_bytes()).hexdigest()
+            companions = sorted(
+                f for f in mod_dir.iterdir()
+                if f.is_file() and f != primary and f.suffix in (".so", ".dylib", ".dll")
+            )
+            comp_sha = ""
+            if companions:
+                h = hashlib.sha256()
+                for c in companions:
+                    h.update(c.name.encode("utf-8"))
+                    h.update(b"\0")
+                    h.update(c.read_bytes())
+                comp_sha = h.hexdigest()
+            trusted.append({
+                "id": mname,
+                "filename": primary.name,
+                "sha256": sha,
+                "companions_sha256": comp_sha,
+            })
     out_json_path.parent.mkdir(parents=True, exist_ok=True)
-    out_json_path.write_text(json.dumps({"mods": entries}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    out_json_path.write_text(
+        json.dumps({"schema_version": 1, "trusted_mods": trusted}, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def audit_steamrt_bundle(bundle_dir: Path) -> None:

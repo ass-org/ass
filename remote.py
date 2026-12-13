@@ -421,15 +421,6 @@ def fetch_artifacts(host: RemoteHost) -> None:
     _fetch_remote_dir(host, f"{host.workspace}/artifacts", WORKSPACE_DIR / "artifacts")
 
 
-def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, dist: str, build_type: str) -> None:
-    if host.os_name != "linux":
-        raise RuntimeError(f"valgrind is only supported on Linux hosts (got {host.name} os={host.os_name})")
-    run_manage(host, "build", project, dist, build_type, [], from_source=cfg.default_from_source)
-    dirname = "ass" if project == "ass" else f"ass-{project}"
-    bdir = f"{host.workspace}/{dirname}/build-lin/{build_type}"
-    _ssh_run(host, f"meson test -C {shlex.quote(bdir)} --wrap=valgrind --timeout-multiplier 10 -v")
-
-
 def run_functional_tests(
     cfg: RemoteConfig,
     host: RemoteHost,
@@ -532,7 +523,11 @@ def main() -> None:
     p_sync.add_argument("projects", nargs="*", default=[], help="Projects to sync (plus 'ass'). Omit for the host's sync_projects default (remote.toml), 'all' for everything")
     p_sync.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
-    for act in ("doctor", "setup", "build", "test", "install", "bundle", "clean", "lint", "docs", "qa", "package"):
+    forwarded_actions = (
+        "build", "bundle", "clean", "docs", "doctor", "install",
+        "lint", "package", "profile", "qa", "setup", "test",
+    )
+    for act in forwarded_actions:
         p_act = sub.add_parser(act, help=f"Forward 'manage.py {act}' to host(s)")
         p_act.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
         p_act.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
@@ -540,15 +535,6 @@ def main() -> None:
         p_act.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
         p_act.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
         p_act.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
-
-    p_run = sub.add_parser("run", help="[Legacy] Forward a manage.py action to host(s)")
-    p_run.add_argument("action", help="manage.py action (doctor, setup, build, test, install, bundle, clean)")
-    p_run.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
-    p_run.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
-    p_run.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
-    p_run.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
-    p_run.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
-    p_run.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
 
     p_verify = sub.add_parser("verify", help="Run setup -> build -> test -> install -> bundle on host(s)")
     p_verify.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
@@ -563,11 +549,6 @@ def main() -> None:
     p_clean.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_clean.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_clean.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
-
-    p_vg = sub.add_parser("valgrind", help="Run unit tests under Valgrind/Memcheck on a Linux host")
-    p_vg.add_argument("project", nargs="?", default="desktop", help="Project name (default: desktop)")
-    p_vg.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
-    p_vg.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
 
     p_ft = sub.add_parser("functional-test", help="Run real-GPU functional test suite on a host and fetch report")
     p_ft.add_argument("--no-fetch", action="store_true", help="Do not fetch report/screenshots back locally")
@@ -585,7 +566,12 @@ def main() -> None:
     else:
         argv_main, argv_extra = raw_argv, []
 
-    args = parser.parse_args(argv_main)
+    args, unknown = parser.parse_known_args(argv_main)
+    if unknown:
+        if args.command in (*forwarded_actions, "verify", "clean-build"):
+            argv_extra = [*unknown, *argv_extra]
+        else:
+            parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     logging.basicConfig(
         format="%(levelname)s %(funcName)s: %(message)s",
         level=logging.INFO if args.verbose else logging.WARNING,
@@ -615,8 +601,8 @@ def main() -> None:
         )
         return
 
-    if args.command in ("run", "doctor", "setup", "build", "test", "install", "bundle", "clean", "lint", "docs", "qa", "package"):
-        act_name = args.action if args.command == "run" else args.command
+    if args.command in forwarded_actions:
+        act_name = args.command
         dist = args.dist or cfg.default_dist
         from_source = cfg.default_from_source if args.from_source is None else args.from_source
         btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
@@ -668,13 +654,6 @@ def main() -> None:
         _execute_across_hosts(_resolve_hosts(cfg, args.host), _do_verify, args.parallel)
         return
 
-    if args.command == "valgrind":
-        dist = args.dist or cfg.default_dist
-        btype = args.build_type or os.getenv("BUILD_TYPE", cfg.default_build_type)
-        host = _resolve_hosts(cfg, args.host)[0]
-        run_valgrind(cfg, host, args.project, dist, btype)
-        return
-
     if args.command == "functional-test":
         host = _resolve_hosts(cfg, args.host)[0]
         extra = argv_extra
@@ -690,7 +669,8 @@ def main() -> None:
         rargs = [a for a in args.remote_args if a != "--"]
         if not rargs:
             parser.error("Provide a command after host, e.g. ./remote.py cmd ass-d13 -- uname -a")
-        _ssh_run(host, f"cd {shlex.quote(host.workspace)} && {shlex.join(rargs)}")
+        cmd_str = rargs[0] if len(rargs) == 1 else shlex.join(rargs)
+        _ssh_run(host, f"cd {shlex.quote(host.workspace)} && {cmd_str}")
         return
 
 

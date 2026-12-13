@@ -235,10 +235,34 @@ def configure_native_project(
             os.environ["PKG_CONFIG_PATH"] = joined
         san_args = [f"-Db_sanitize={sanitize}"] if sanitize else []
         cov_args = ["-Db_coverage=true"] if coverage else []
+        ndebug_arg = "-Db_ndebug=false" if context.options.build_type == "Debug" else "-Db_ndebug=true"
+        fp_flags = ["-fno-omit-frame-pointer"]
+        if context.host.arch == "x64":
+            fp_flags.append("-mno-omit-leaf-frame-pointer")
+        tracy_enabled = getattr(context.options, "tracy", False)
+        c_args = list(fp_flags)
+        cpp_args = list(fp_flags)
+        tracy_meson: list[str] = []
+        if tracy_enabled:
+            from ..quality.profiler import ensure_tracy_client
+
+            tracy_dir = ensure_tracy_client(context)
+            tracy_inc = tracy_dir / "public"
+            c_args += ["-DTRACY_ENABLE=1", f"-I{tracy_inc}"]
+            cpp_args += ["-DTRACY_ENABLE=1", f"-I{tracy_inc}"]
+            mopts = proj_dir / "meson_options.txt"
+            if mopts.is_file() and "'tracy'" in mopts.read_text(encoding="utf-8", errors="ignore"):
+                tracy_meson = ["-Dtracy=true"]
+        fp_meson = [
+            ndebug_arg,
+            f"-Dc_args={c_args}",
+            f"-Dcpp_args={cpp_args}",
+            *tracy_meson,
+        ]
         if (bdir / "build.ninja").is_file():
-            run_cmd(proj_dir, ["meson", "configure", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}", *san_args, *cov_args])
+            run_cmd(proj_dir, ["meson", "configure", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}", *san_args, *cov_args, *fp_meson])
         else:
-            run_cmd(proj_dir, ["meson", "setup", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}", *san_args, *cov_args])
+            run_cmd(proj_dir, ["meson", "setup", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}", *san_args, *cov_args, *fp_meson])
     elif plat == "darwin":
         final_targets = target_enricher(context, targets) if target_enricher else targets
         generate_xcode_project(proj_dir, get_project_dirname(proj.name), final_targets)
@@ -261,13 +285,26 @@ def make_native_project(context: AppContext, proj: ProjectConfig, proj_dir: Path
             cmd += ["-j", str(jobs)]
         run_cmd(proj_dir, cmd)
     elif plat == "darwin":
-        xcodeproj = proj_dir / "build-mac" / f"{get_project_dirname(proj.name)}.xcodeproj"
-        cmd = ["xcodebuild", "-project", xcodeproj, "-alltargets", "-configuration", btype, "build"]
+        dirname = get_project_dirname(proj.name)
+        ide_proj = proj_dir / "ide" / f"{dirname}.xcodeproj"
+        if ide_proj.is_dir():
+            xcodeproj = ide_proj
+            cmd = [
+                "xcodebuild", "-project", xcodeproj, "-alltargets", "-configuration", btype,
+                f"SYMROOT={proj_dir / 'build-mac' / 'build'}",
+                f"OBJROOT={proj_dir / 'build-mac' / 'obj'}",
+                "build",
+            ]
+        else:
+            xcodeproj = proj_dir / "build-mac" / f"{dirname}.xcodeproj"
+            cmd = ["xcodebuild", "-project", xcodeproj, "-alltargets", "-configuration", btype, "build"]
         if jobs:
             cmd += ["-jobs", str(jobs)]
         run_cmd(proj_dir, cmd)
     elif plat == "win32":
-        sln = proj_dir / "build-win" / f"{get_project_dirname(proj.name)}.sln"
+        dirname = get_project_dirname(proj.name)
+        ide_sln = proj_dir / "ide" / f"{dirname}.sln"
+        sln = ide_sln if ide_sln.is_file() else proj_dir / "build-win" / f"{dirname}.sln"
         msbuild = find_msbuild() or "msbuild"
         cmd = [msbuild, sln, f"/p:Configuration={btype}", "/p:Platform=x64"]
         if jobs:
@@ -314,17 +351,3 @@ def copy_file_to(src: Path, dst_dir: Path) -> Path:
     dst = dst_dir / src.name
     shutil.copy2(src, dst)
     return dst
-
-
-def host_arch_subdir(context: AppContext) -> str:
-    """Return canonical mod architecture directory name (x64, arm64, x86, arm)."""
-    arch = platform.machine().lower()
-    if arch in ("x86_64", "amd64", "x64"):
-        return "x64"
-    if arch in ("aarch64", "arm64"):
-        return "arm64"
-    if arch in ("i386", "i686", "x86"):
-        return "x86"
-    if arch.startswith("arm"):
-        return "arm"
-    return arch

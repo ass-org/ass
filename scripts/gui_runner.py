@@ -131,7 +131,7 @@ def serve(port: int, manage_py: Path, max_timeout: int) -> None:
         logger.info(f"Listening on 127.0.0.1:{port} (manage.py={manage_py}, max_timeout={max_timeout}s)")
 
         while True:
-            conn, addr = srv.accept()
+            conn, _ = srv.accept()
             with conn:
                 try:
                     raw = b""

@@ -16,7 +16,6 @@
 
 import logging
 import tomllib
-import zipfile
 from pathlib import Path
 
 from ..core.model import AppContext
@@ -52,52 +51,59 @@ def external_pkgconfig_paths(context: AppContext) -> list[Path]:
     return sorted(found)
 
 
-def _setup_zip_external(name: str, url: str, dest_dir: Path, dl_dir: Path, sha256: str = "") -> None:
+def _setup_archive_external(name: str, url: str, dest_dir: Path, dl_dir: Path, sha256: str = "") -> None:
     if dest_dir.is_dir() and any(dest_dir.iterdir()):
         logger.info(f"[externals] {name} already staged at {dest_dir}")
         return
-    archive = dl_dir / f"{name}.zip"
+    archive = dl_dir / url.rsplit("/", 1)[-1]
     download_file(url, archive, sha256=sha256)
     dest_dir.mkdir(parents=True, exist_ok=True)
     extract_archive(archive, dest_dir, strip_root=True)
     logger.info(f"[externals] Extracted {name} -> {dest_dir}")
 
 
+def _process_externals_toml(
+    ext_toml: Path,
+    dest_base: Path,
+    dl_dir: Path,
+    plat: str,
+    target_projects: set[str] | None,
+) -> None:
+    if not ext_toml.is_file():
+        return
+    with ext_toml.open("rb") as f:
+        data = tomllib.load(f)
+    url_key = f"{plat}_url"
+    sha_key = f"{plat}_sha256"
+    for lib_name, cfg in data.items():
+        if not isinstance(cfg, dict) or cfg.get("auto_setup") is False:
+            continue
+        allowed_projects = cfg.get("projects")
+        if target_projects is not None and allowed_projects and not (target_projects & set(allowed_projects)):
+            continue
+        url = cfg.get(url_key) or cfg.get("download_url")
+        sha = cfg.get(sha_key) or cfg.get("sha256", "")
+        if url:
+            _setup_archive_external(f"{lib_name}-{plat}", url, dest_base / lib_name, dl_dir, sha256=sha)
+
+
 def setup_externals(context: AppContext) -> None:
     """
-    Download and extract shared prebuilt external libraries into prebuilt/external/<os>/.
+    Download and extract per-project prebuilt external libraries from
+    `<project>/meta/externals.toml` into `<project>/external/<platform_dir>/<lib>`.
     Skipped unconditionally in --dist=distro (system pkg-config libraries are used).
     """
     if context.options.dist == "distro":
         logger.info("[externals] Distro mode active: using system libraries unconditionally.")
         return
 
-    ext_toml = context.options.manifest_dir / "externals.toml"
-    if not ext_toml.is_file():
-        return
-    with ext_toml.open("rb") as f:
-        data = tomllib.load(f)
+    from ..builders.external_libs import external_platform_dir
+    from ..core.utils import get_project_dirname
 
-    ext_dir = external_os_dir(context)
     dl_dir = context.paths.prebuilt_dir / "external" / "download"
     plat = "linux" if context.host.sys_platform in ("linux", "steamrt") else context.host.sys_platform
-    url_key = f"{plat}_url"
-    sha_key = f"{plat}_sha256"
-    target_projects = {
-        p.name for p in context.manifest.resolve_order(context.options.project, build_only=False)
-    }
-
-    for lib_name, cfg in data.items():
-        if not isinstance(cfg, dict):
-            continue
-        allowed_projects = cfg.get("projects")
-        if allowed_projects and not (target_projects & set(allowed_projects)):
-            continue
-        if url_key in cfg and cfg[url_key].endswith(".zip"):
-            _setup_zip_external(
-                f"{lib_name}-{plat}",
-                cfg[url_key],
-                ext_dir / lib_name,
-                dl_dir,
-                sha256=cfg.get(sha_key, ""),
-            )
+    ordered = context.manifest.resolve_order(context.options.project, build_only=False)
+    plat_dir = external_platform_dir(context)
+    for proj in ordered:
+        proj_dir = context.paths.workspace_dir / get_project_dirname(proj.name)
+        _process_externals_toml(proj_dir / "meta" / "externals.toml", proj_dir / "external" / plat_dir, dl_dir, plat, None)

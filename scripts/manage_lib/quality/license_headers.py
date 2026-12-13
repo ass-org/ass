@@ -140,15 +140,19 @@ def iter_source_files(roots: list[Path]):
                 capture_output=True,
                 check=True,
             )
+            from ..core.file_classes import is_excluded as fc_is_excluded, load_class_patterns
+            fc_pats = load_class_patterns(root.parent, root, {"third_party", "generated"})
             for rel in sorted(res.stdout.decode("utf-8", errors="replace").split("\0")):
                 if not rel:
                     continue
                 p = root / rel
-                if _is_excluded_relpath(rel):
+                if _is_excluded_relpath(rel) or fc_is_excluded(rel, fc_pats):
                     continue
                 if p.is_file() and p.resolve() != SELF_PATH and detect_style(p):
                     yield p
             continue
+        from ..core.file_classes import is_excluded as fc_is_excluded, load_class_patterns
+        fc_pats = load_class_patterns(root.parent, root, {"third_party", "generated"})
         for dirpath, dirnames, filenames in os.walk(root):
             rel_dir = Path(dirpath).relative_to(root).as_posix()
             dirnames[:] = sorted(
@@ -157,6 +161,9 @@ def iter_source_files(roots: list[Path]):
             )
             for fname in sorted(filenames):
                 p = Path(dirpath) / fname
+                rel = p.relative_to(root).as_posix()
+                if fc_is_excluded(rel, fc_pats):
+                    continue
                 if p.resolve() != SELF_PATH and detect_style(p):
                     yield p
 

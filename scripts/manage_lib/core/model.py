@@ -42,7 +42,6 @@ class ProjectConfig:
     type: str  # e.g., "sdk", "app", "companion", "mod"
     rev: str
     distributable: bool = True
-    macos_universal: bool = False
     depends_on: list[Dependency] = field(default_factory=list)
 
 
@@ -106,6 +105,7 @@ class OSInfo:
     pretty: str
     ver: str
     variant: str | None
+    arch: str = "x64"
 
 
 @dataclass

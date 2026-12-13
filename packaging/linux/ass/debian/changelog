@@ -1,0 +1,5 @@
+ass (0.5.2-1) unstable; urgency=medium
+
+  * Initial Debian packaging for ass.
+
+ -- ludolpif <ludolpif@ass-project.org>  Sun, 06 Dec 2026 14:00:00 +0100

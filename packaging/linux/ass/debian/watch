@@ -1,0 +1,2 @@
+version=4
+https://ass-project.org/pub/dist/v([\d.]+)/ ass-v@ANY_VERSION@-sources\.tar\.xz

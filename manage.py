@@ -42,6 +42,7 @@ from manage_lib.core.actions import (
     do_install,
     do_lint,
     do_package,
+    do_profile,
     do_qa,
     do_setup,
     do_test,
@@ -182,6 +183,7 @@ def main() -> None:
         help="Only run configure/IDE-generation on the target project (upstream deps are still built)",
     )
     p_build.add_argument("--sanitize", default=None, help="Enable Meson sanitizer (e.g. address,undefined or thread)")
+    p_build.add_argument("--tracy", action="store_true", help="Enable opt-in Tracy profiler instrumentation (-DTRACY_ENABLE=1)")
     p_build.set_defaults(func=do_build)
 
     p_test = action_subparsers.add_parser("test", help="Run test suites")
@@ -261,6 +263,16 @@ def main() -> None:
     p_package.add_argument("--pkg-version", default=None, help="Override package version (e.g. v0.5.3 or 3.0.0)")
     p_package.set_defaults(func=do_package)
 
+    p_profile = action_subparsers.add_parser("profile", help="Capture CPU profile with perf or Tracy")
+    _add_common_action_args(p_profile, default_project="desktop", with_build_type=True)
+    prof_group = p_profile.add_mutually_exclusive_group()
+    prof_group.add_argument("--perf", action="store_true", help="Capture Linux perf flamegraph (.perf.gz)")
+    prof_group.add_argument("--tracy", action="store_true", help="Launch target built with --tracy for Tracy capture")
+    p_profile.add_argument("--freq", type=int, default=999, help="perf sampling frequency in Hz (default: 999)")
+    p_profile.add_argument("--out", default=None, help="Output path for .perf.gz (default: artifacts/profile-<proj>.perf.gz)")
+    p_profile.add_argument("extra_args", nargs=argparse.REMAINDER, help="Extra arguments forwarded to the profiled binary (after --)")
+    p_profile.set_defaults(func=do_profile)
+
     options = parser.parse_args()
 
     if not options.verbose:
@@ -290,6 +302,9 @@ def main() -> None:
     )
     try:
         options.func(context)
+    except (KeyError, ValueError, NotImplementedError, FileNotFoundError) as exc:
+        logging.error("%s", exc)
+        sys.exit(2)
     except subprocess.CalledProcessError as exc:
         logging.error(f"Command failed (exit {exc.returncode}): {exc.cmd}")
         sys.exit(exc.returncode or 1)

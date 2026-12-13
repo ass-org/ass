@@ -48,11 +48,11 @@ def detect_os() -> OSInfo:
     arch = _detect_arch()
     if sys.platform == "win32":
         ver = platform.release()
-        return OSInfo(sys_platform="win32", pretty=f"windows-{arch}", ver=ver, variant=None)
+        return OSInfo(sys_platform="win32", pretty=f"windows-{arch}", ver=ver, variant=None, arch=arch)
 
     if sys.platform == "darwin":
         ver = platform.mac_ver()[0]
-        return OSInfo(sys_platform="darwin", pretty=f"macos-{arch}", ver=ver, variant=None)
+        return OSInfo(sys_platform="darwin", pretty=f"macos-{arch}", ver=ver, variant=None, arch=arch)
 
     if sys.platform == "linux":
         try:
@@ -63,10 +63,10 @@ def detect_os() -> OSInfo:
         ver = osr.get("VERSION_ID", "")
         variant = osr.get("VARIANT")
         if distro == "steamrt":
-            return OSInfo(sys_platform="steamrt", pretty=f"steamrt{ver}-{arch}", ver=ver, variant=variant)
-        return OSInfo(sys_platform="linux", pretty=f"linux-{arch}", ver=ver, variant=variant)
+            return OSInfo(sys_platform="steamrt", pretty=f"steamrt{ver}-{arch}", ver=ver, variant=variant, arch=arch)
+        return OSInfo(sys_platform="linux", pretty=f"linux-{arch}", ver=ver, variant=variant, arch=arch)
 
-    return OSInfo(sys_platform=sys.platform, pretty=f"{sys.platform}-{arch}", ver="", variant=None)
+    return OSInfo(sys_platform=sys.platform, pretty=f"{sys.platform}-{arch}", ver="", variant=None, arch=arch)
 
 
 def get_project_dirname(project_name: str) -> str:
@@ -322,7 +322,7 @@ def resolve_install_root(
     Resolve the installation root honoring standard packaging conventions:
     1. --install-prefix CLI argument (if provided)
     2. PREFIX environment variable (if set)
-    3. default_installs_dir (<workspace>/installs)
+    3. default_installs_dir (<workspace>/install)
     If DESTDIR is set in the environment (standard Debian/GNU packaging),
     it is prepended to the resolved prefix.
     """
@@ -387,9 +387,9 @@ def copy_dirs_with_excludes(
         dest = out_path / src_path.name
 
         if src_path.is_dir():
-            def ignore_func(current_dir: str, names: list[str]) -> set[str]:
+            def ignore_func(current_dir: str, names: list[str], _src_path: Path = src_path) -> set[str]:
                 current_path = Path(current_dir)
-                rel_dir = current_path.relative_to(src_path)
+                rel_dir = current_path.relative_to(_src_path)
                 ignored = set()
 
                 for name in names:

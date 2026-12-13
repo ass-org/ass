@@ -1,0 +1,19 @@
+#!/usr/bin/make -f
+
+export LC_ALL = C.UTF-8
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	python3 ass/manage.py setup desktop --dist=distro
+
+override_dh_auto_build:
+	python3 ass/manage.py build desktop --dist=distro
+
+override_dh_auto_test:
+	python3 ass/manage.py test desktop --dist=distro
+
+override_dh_auto_install:
+	DESTDIR=$(CURDIR)/debian/tmp python3 ass/manage.py install desktop --dist=distro

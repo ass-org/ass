@@ -27,10 +27,6 @@ from pathlib import Path
 from typing import Any
 
 
-def _sanitize_spdx_id(raw: str) -> str:
-    return "SPDXRef-" + re.sub(r"[^A-Za-z0-9.-]+", "-", raw).strip("-")
-
-
 def _detect_license_from_dir(tp_dir: Path) -> str:
     lics = sorted(p for p in tp_dir.iterdir() if p.is_file() and "license" in p.name.lower())
     if not lics:
@@ -74,8 +70,9 @@ def collect_sbom(context: Any) -> dict[str, Any]:
             })
 
     externals: list[dict[str, str]] = []
-    ext_toml = ws / "ass" / "meta" / "externals.toml"
-    if ext_toml.is_file():
+    for ext_toml in sorted(ws.glob("ass-*/meta/externals.toml")):
+        if not ext_toml.is_file():
+            continue
         edata = tomllib.loads(ext_toml.read_text(encoding="utf-8"))
         for ename, einfo in sorted(edata.items()):
             if isinstance(einfo, dict):

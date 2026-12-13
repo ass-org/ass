@@ -1,0 +1,56 @@
+Source: ass
+Section: video
+Priority: optional
+Maintainer: ludolpif <ludolpif@ass-project.org>
+Build-Depends:
+ debhelper-compat (= 13),
+ meson (>= 1.0.0),
+ ninja-build,
+ pkg-config,
+ gcc,
+ g++,
+ libsdl3-dev,
+ libvulkan-dev,
+ glslang-tools,
+ python3
+Standards-Version: 4.7.0
+Homepage: https://github.com/ass-project/ass
+Vcs-Git: https://salsa.debian.org/multimedia-team/ass.git
+Vcs-Browser: https://salsa.debian.org/multimedia-team/ass
+Rules-Requires-Root: no
+
+Package: ass-desktop
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends}
+Recommends:
+ ass-mods (= ${binary:Version})
+Suggests:
+ ass-tx
+Description: ASS (Advanced Streaming Software) - Live Streaming & Compositing Software
+ ASS is a real-time GPU-accelerated video compositing engine and live broadcast
+ studio built on top of SDL3, Vulkan 1.2, Flecs ECS, and Dear ImGui.
+ .
+ This package contains the standalone runtime application (`ass`),
+ dynamic core libraries (`libass-engine` and `libass-ui`), and base runtime assets.
+
+Package: ass-desktop-mods
+Architecture: any
+Depends:
+ ass-desktop (= ${binary:Version}),
+ ${shlibs:Depends},
+ ${misc:Depends}
+Description: In-tree internal modules and plugins for ASS (Advanced Streaming Software)
+ ASS supports dynamically reloaded mod modules conforming to the ABI layout.
+ .
+ This package contains the default bundled in-tree mods (such as the audio-reactive
+ webcam framing mod `cam_frame`) along with their GLSL/HLSL shaders and manifests.
+
+Package: ass-tx
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends}
+Description: ASS (Advanced Streaming Software) - Transmission & streaming CLI/UI tools
+ This package contains the ass-tx and ass-tx-ui tools.

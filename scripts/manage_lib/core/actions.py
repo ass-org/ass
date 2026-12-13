@@ -198,8 +198,16 @@ def do_docs(context: AppContext) -> None:
 
 def do_package(context: AppContext) -> None:
     """Build native distro packages (e.g. .deb) into artifacts/<distro>[-<version>]/."""
-    #TODO implement packaging
-    logger.warning("Not yet implemented")
+    from ..packaging.linux import run_package
+
+    run_package(context)
+
+
+def do_profile(context: AppContext) -> None:
+    """Capture CPU profile with perf or Tracy."""
+    from ..quality.profiler import run_profile
+
+    run_profile(context)
 
 
 def do_qa(context: AppContext) -> None:
@@ -291,7 +299,11 @@ def do_lint(context: AppContext) -> None:
                 if cc_json.is_file():
                     c_files = [str(p) for p in (d / "src").rglob("*.c")] if (d / "src").is_dir() else []
                     if c_files:
-                        run_cmd(d, ["clang-tidy", "--quiet", "-p", str(cc_json.parent), *c_files])
+                        ct_cmd: list[str | Path] = ["clang-tidy", "--quiet", "-p", str(cc_json.parent)]
+                        if (d / "src" / "engine" / "ass_pch.h").is_file():
+                            ct_cmd.append(f"--extra-arg=-I{d / 'src' / 'engine'}")
+                        ct_cmd.extend(c_files)
+                        run_cmd(d, ct_cmd)
         elif opts.clang_tidy:
             raise FileNotFoundError("clang-tidy not found in PATH")
         else:
@@ -334,7 +346,17 @@ def do_lint(context: AppContext) -> None:
             if (ass_dir / "manage.py").is_file() and (target == "all" or target == "ass"):
                 py_targets += [str(ass_dir / "manage.py"), str(ass_dir / "remote.py")]
             if py_targets:
-                run_cmd(ass_dir, ["vulture", "--ignore-names", "do_doctor,do_configure,do_make,do_test,do_install", *py_targets])
+                import tomllib
+                lint_toml = ass_dir / "meta" / "lint.toml"
+                ignore_names = []
+                if lint_toml.is_file():
+                    with lint_toml.open("rb") as lf:
+                        ignore_names = tomllib.load(lf).get("vulture", {}).get("ignore_names", [])
+                vulture_cmd: list[str | Path] = ["vulture"]
+                if ignore_names:
+                    vulture_cmd += ["--ignore-names", ",".join(ignore_names)]
+                vulture_cmd.extend(py_targets)
+                run_cmd(ass_dir, vulture_cmd)
         elif opts.vulture:
             raise FileNotFoundError("vulture not found in PATH")
         else:
@@ -396,7 +418,7 @@ def _ball_os_candidates(context: AppContext, proj: ProjectConfig) -> list[str]:
     """Return ordered prebuilt os_pretty candidates (first entry is the bundle target)."""
     if proj.type == "assets":
         return ["any"]
-    if proj.macos_universal and context.host.sys_platform == "darwin":
+    if context.host.sys_platform == "darwin":
         return ["macos-universal", context.host.pretty]
     return [context.host.pretty]
 
@@ -418,7 +440,7 @@ def do_setup(context: AppContext) -> None:
         # Case 1: Project is already present on disk (local clone or CI actions/checkout).
         # Never touch git unless --sync is explicitly requested.
         if proj_dir.is_dir():
-            if context.options.sync:
+            if getattr(context.options, "sync", False):
                 logger.info(f"[{proj.name}] --sync requested: updating {proj_dir} to {proj.rev}")
                 git_safe_checkout_and_pull(proj_dir, proj.rev)
             else:
@@ -533,7 +555,7 @@ def do_bundle(context: AppContext) -> None:
     overwrite = bool(getattr(context.options, "overwrite", False))
     ignore_dirs = context.manifest.ignore_dirs
 
-    if context.options.source_only_bundle:
+    if getattr(context.options, "source_only_bundle", False):
         ordered_projects = context.manifest.resolve_order(target, build_only=False, expand_runtime_deps=True)
         src_dirs = [context.paths.workspace_dir / "ass"]
         for proj in ordered_projects:

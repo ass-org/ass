@@ -3,27 +3,27 @@ ball_base = "https://ass-project.org/pub/dist"
 ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}-{os_pretty}-{build_type}-{kind}"
 repo_base = "https://ass-project.org/git"
 pkg_rev = "1"
-ignore_dirs = [".git", "__pycache__", "build", "build-lin", "build-mac", "build-win", "downloads", "artifacts", "prebuilts", "installs"]
+ignore_dirs = [".git", "__pycache__", "artifacts", "build", "build-lin", "build-mac", "build-win", "download", "install", "prebuilt"]
 
 [projects.sdl]
 type = "lib"
-rev = "v0.5.3"
+rev = "v0.5.4"
 
 [projects.assets]
 type = "assets"
-rev = "v0.5.3"
+rev = "v0.5.4"
 
 [projects.ffmpeg]
 type = "lib"
-rev = "v0.5.3"
+rev = "v0.5.4"
 
 [projects.sdk]
 type = "sdk"
-rev = "v0.5.3"
+rev = "v0.5.4"
 
 [projects.desktop]
 type = "app"
-rev = "v0.5.3"
+rev = "v0.5.4"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "sdl", kind = "binary" },
@@ -33,7 +33,7 @@ depends_on = [
 
 [projects.tx]
 type = "companion"
-rev = "v0.5.3"
+rev = "v0.5.4"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "sdl", kind = "binary" },
@@ -42,7 +42,7 @@ depends_on = [
 
 [projects.mod-skel-source]
 type = "mod"
-rev = "v0.5.3"
+rev = "v0.5.4"
 distributable = false
 depends_on = [
   { name = "sdk", kind = "binary" },
@@ -60,6 +60,15 @@ depends_on = [
 #]
 #
 #[projects.mod-projectm]
+#type = "mod"
+#rev = "main"
+#depends_on = [
+#  { name = "sdk", kind = "binary" },
+#  { name = "sdl", kind = "binary" },
+#  { name = "desktop", kind = "runtime" },
+#]
+#
+#[projects.mod-shader-hotreload]
 #type = "mod"
 #rev = "main"
 #depends_on = [
