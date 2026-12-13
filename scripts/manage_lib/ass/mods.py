@@ -141,3 +141,34 @@ def stage_mod_package(
             shutil.copytree(built_shaders_dir, dst_dir / "shaders", dirs_exist_ok=True)
         else:
             stage_mod_shaders(context, src_root, dst_dir, compile_now=False)
+
+
+def _copy_if_changed(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        target = os.readlink(src)
+        if dst.is_symlink() and os.readlink(dst) == target:
+            return
+        if dst.exists() or dst.is_symlink():
+            dst.unlink()
+        os.symlink(target, dst)
+        return
+    if dst.is_file() and not dst.is_symlink():
+        st_s, st_d = src.stat(), dst.stat()
+        if st_s.st_size == st_d.st_size and st_s.st_mtime_ns == st_d.st_mtime_ns:
+            return
+    shutil.copy2(src, dst)
+
+
+def sync_mod_to_desktop_install(context: AppContext, mod_install_dir: Path, mod_id: str) -> None:
+    """If install/ass-desktop/data/mods exists, incrementally sync staged mod there for live dev reload."""
+    desktop_mods = context.paths.installs_dir / "ass-desktop" / "data" / "mods"
+    if not desktop_mods.is_dir() or not mod_install_dir.is_dir():
+        return
+    dst_root = desktop_mods / mod_id
+    for src in mod_install_dir.rglob("*"):
+        if src.is_dir() and not src.is_symlink():
+            continue
+        rel = src.relative_to(mod_install_dir)
+        _copy_if_changed(src, dst_root / rel)
+    logger.info(f"[{mod_id}] Synced live dev mod -> {dst_root}")

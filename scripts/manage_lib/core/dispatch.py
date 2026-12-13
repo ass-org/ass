@@ -116,6 +116,11 @@ def dispatch_to_projects(
 
         logger.info(f"[{proj.name}] Running do_{action_name}...")
         hook_fn(context, proj, proj_dir)
+        if action_name == "install" and proj.type == "mod":
+            from ..ass.mods import default_mod_id, sync_mod_to_desktop_install
+            from ..builders.build_helpers import get_project_install_dir
+
+            sync_mod_to_desktop_install(context, get_project_install_dir(context, proj.name), default_mod_id(proj.name))
         ran_any = True
 
     return ran_any
@@ -172,8 +177,26 @@ def dispatch_build_to_projects(context: AppContext) -> bool:
             cfg_fn(context, proj, proj_dir)
             ran_any = True
         if make_fn is not None and not skip_compile:
+            import os
+
             logger.info(f"[{proj.name}] Running do_make...")
-            make_fn(context, proj, proj_dir)
+            prev_flag = os.environ.get("ASS_IN_MANAGE_BUILD")
+            os.environ["ASS_IN_MANAGE_BUILD"] = "1"
+            try:
+                make_fn(context, proj, proj_dir)
+            finally:
+                if prev_flag is None:
+                    os.environ.pop("ASS_IN_MANAGE_BUILD", None)
+                else:
+                    os.environ["ASS_IN_MANAGE_BUILD"] = prev_flag
+            if proj.type == "mod" and (context.paths.installs_dir / "ass-desktop" / "data" / "mods").is_dir():
+                inst_fn = load_project_hook(proj_dir, proj.name, "install")
+                if inst_fn is not None:
+                    from ..ass.mods import default_mod_id, sync_mod_to_desktop_install
+                    from ..builders.build_helpers import get_project_install_dir
+
+                    inst_fn(context, proj, proj_dir)
+                    sync_mod_to_desktop_install(context, get_project_install_dir(context, proj.name), default_mod_id(proj.name))
             ran_any = True
 
     return ran_any

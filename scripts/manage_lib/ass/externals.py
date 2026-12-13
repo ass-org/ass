@@ -52,9 +52,13 @@ def external_pkgconfig_paths(context: AppContext) -> list[Path]:
 
 
 def _setup_archive_external(name: str, url: str, dest_dir: Path, dl_dir: Path, sha256: str = "") -> None:
-    if dest_dir.is_dir() and any(dest_dir.iterdir()):
+    if dest_dir.is_dir() and any(p.is_file() for p in dest_dir.rglob("*")):
         logger.info(f"[externals] {name} already staged at {dest_dir}")
         return
+    if dest_dir.is_dir():
+        import shutil
+
+        shutil.rmtree(dest_dir)
     archive = dl_dir / url.rsplit("/", 1)[-1]
     download_file(url, archive, sha256=sha256)
     dest_dir.mkdir(parents=True, exist_ok=True)
