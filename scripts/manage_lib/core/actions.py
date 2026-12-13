@@ -133,16 +133,18 @@ def do_docs(context: AppContext) -> None:
     if extra_stylesheets:
         theme_lines += f"HTML_EXTRA_STYLESHEET = {' '.join(f'\"{p}\"' for p in extra_stylesheets)}\n"
     target = context.options.project
+    docs_root = context.paths.artifacts_dir / "docs"
     specs: list[tuple[str, str, Path, list[Path]]] = [
-        ("sdk", "ASS Public SDK API", ws / "ass-sdk" / "docs" / "api",
+        ("sdk", "ASS Public SDK API", docs_root / "sdk",
          [ws / "ass-sdk" / "include", ws / "ass-desktop" / "include", ws / "ass-sdl" / "forksdl" / "include"]),
-        ("desktop", "ASS Desktop Internal API", ws / "ass-desktop" / "docs" / "api",
+        ("desktop", "ASS Desktop Internal API", docs_root / "desktop",
          [ws / "ass-desktop" / "src"]),
-        ("tx", "ASS TX Internal API", ws / "ass-tx" / "docs" / "api",
+        ("tx", "ASS TX Internal API", docs_root / "tx",
          [ws / "ass-tx" / "src", ws / "ass-tx" / "platform"]),
     ]
-    sdk_tag = ws / "ass-sdk" / "docs" / "api" / "ass-sdk.tag"
+    sdk_tag = docs_root / "sdk" / "ass-sdk.tag"
     from .file_classes import collect_excluded_files, load_class_patterns
+    generated_sections: list[tuple[str, str]] = []
     for name, title, out_dir, inputs in specs:
         if target not in ("all", name):
             continue
@@ -157,7 +159,7 @@ def do_docs(context: AppContext) -> None:
         per_target_exclude = f"EXCLUDE = {' '.join(f'\"{p}\"' for p in excluded_files)}\n" if excluded_files else ""
         if not existing:
             continue
-        mainpage = out_dir.parent / "index.md"
+        mainpage = ws / f"ass-{name}" / "docs" / "index.md"
         mainpage_lines = ""
         if mainpage.is_file():
             existing.append(str(mainpage))
@@ -166,11 +168,14 @@ def do_docs(context: AppContext) -> None:
         if name == "sdk":
             tag_lines = f"GENERATE_TAGFILE = \"{sdk_tag}\"\n"
         elif sdk_tag.is_file():
-            tag_lines = f"TAGFILES = \"{sdk_tag}=../../../ass-sdk/docs/api/html\"\n"
+            tag_lines = f"TAGFILES = \"{sdk_tag}=../sdk\"\n"
+        if out_dir.is_dir():
+            shutil.rmtree(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         doxyfile = (
             f"PROJECT_NAME = \"{title}\"\n"
             f"OUTPUT_DIRECTORY = \"{out_dir}\"\n"
+            "HTML_OUTPUT = .\n"
             f"INPUT = {' '.join(f'\"{p}\"' for p in existing)}\n"
             f"{mainpage_lines}"
             f"{tag_lines}"
@@ -191,9 +196,35 @@ def do_docs(context: AppContext) -> None:
             cfg_path = Path(tf.name)
         try:
             run_cmd(ws / "ass", [doxygen_bin, str(cfg_path)])
-            logger.info(f"[docs] Generated {title} -> {out_dir / 'html' / 'index.html'}")
+            generated_sections.append((name, title))
+            logger.info(f"[docs] Generated {title} -> {out_dir / 'index.html'}")
         finally:
             cfg_path.unlink(missing_ok=True)
+
+    if generated_sections:
+        ref_proj = context.manifest.projects.get("desktop") or next(iter(context.manifest.projects.values()))
+        rev = git_exact_tag(ws / "ass") or ref_proj.rev
+        links = "\n".join(
+            f'    <li><a href="{name}/index.html">{title}</a></li>'
+            for name, title in generated_sections
+        )
+        (docs_root / "index.html").write_text(
+            f"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+            f"  <meta charset=\"utf-8\">\n"
+            f"  <title>ASS API Documentation ({rev})</title>\n"
+            f"  <style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:3rem auto;padding:0 1rem;line-height:1.6}}a{{color:#0969da}}</style>\n"
+            f"</head>\n<body>\n"
+            f"  <h1>ASS API Documentation ({rev})</h1>\n"
+            f"  <ul>\n{links}\n  </ul>\n"
+            f"</body>\n</html>\n",
+            encoding="utf-8",
+        )
+        if target == "all":
+            artifact_name = f"ass-docs-{rev}.zip"
+            out_zip = context.paths.artifacts_dir / artifact_name
+            ensure_artifact_destination(out_zip, overwrite=True)
+            create_zip_archive(docs_root, out_zip)
+            print(f"ARTIFACT={artifact_name}")
 
 
 def do_package(context: AppContext) -> None:
