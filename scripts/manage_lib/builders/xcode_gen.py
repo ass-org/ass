@@ -31,6 +31,10 @@ def _q(val: str) -> str:
     return f'"{escaped}"'
 
 
+def _q_flag(val: str) -> str:
+    return _q(val.replace('"', '\\"'))
+
+
 def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[str, Any]]) -> Path:
     """
     Generate a deterministic build-mac/<proj_name>.xcodeproj/project.pbxproj
@@ -213,8 +217,8 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
         ld_flags = ", ".join(ld_flags_list)
 
         base_defines = list(tgt.get("defines", []))
-        extra_cflags = ", ".join(_q(f) for f in tgt.get("extra_cflags", []))
-        extra_cxxflags = ", ".join(_q(f) for f in tgt.get("extra_cxxflags", []))
+        extra_cflags = ", ".join(_q_flag(f) for f in tgt.get("extra_cflags", []))
+        extra_cxxflags = ", ".join(_q_flag(f) for f in tgt.get("extra_cxxflags", []))
 
         t_cfg_list_id = _xcode_id(f"CFGLIST:tgt:{proj_name}:{tname}")
         t_dbg_id = _xcode_id(f"CFG:tgt:Debug:{proj_name}:{tname}")
