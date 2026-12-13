@@ -76,14 +76,21 @@ def prepare_ass_targets(context: AppContext, targets: list[dict[str, Any]]) -> l
                 for stub in copy_t.get("link_sdk_stubs", []):
                     stub_name = f"{stub}.lib" if plat == "win32" else stub
                     copy_t["libs"] = [*copy_t.get("libs", []), stub_name]
-        if sdl_dir and "SDL3" in copy_t.get("frameworks", []):
-            if plat == "darwin":
-                copy_t["framework_dirs"] = [*copy_t.get("framework_dirs", []), str(sdl_dir)]
-                copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "SDL3.framework" / "Headers")]
-            elif plat == "win32":
-                copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "include")]
-                copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_dir / "lib" / "x64")]
-                copy_t["libs"] = [*copy_t.get("libs", []), "SDL3.lib"]
+        if "SDL3" in copy_t.get("frameworks", []):
+            if sdl_dir is None and context.options.dist != "distro" and plat != "steamrt":
+                raise FileNotFoundError(
+                    f"[{copy_t.get('name', 'target')}] SDL3 directory not found "
+                    "(checked install/ass-sdl, prebuilt/ass-sdl, ass-sdl/build-*/stage). "
+                    "Run 'manage.py setup' or 'manage.py build sdl' first."
+                )
+            if sdl_dir:
+                if plat == "darwin":
+                    copy_t["framework_dirs"] = [*copy_t.get("framework_dirs", []), str(sdl_dir)]
+                    copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "SDL3.framework" / "Headers")]
+                elif plat == "win32":
+                    copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "include")]
+                    copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_dir / "lib" / "x64")]
+                    copy_t["libs"] = [*copy_t.get("libs", []), "SDL3.lib"]
         enriched.append(copy_t)
     return enriched
 

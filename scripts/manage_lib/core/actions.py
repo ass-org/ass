@@ -469,8 +469,9 @@ def do_setup(context: AppContext) -> None:
         prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
 
         # Case 1: Project is already present on disk (local clone or CI actions/checkout).
+        # Treat an empty leftover directory (e.g. after cleaning build-*) as absent.
         # Never touch git unless --sync is explicitly requested.
-        if proj_dir.is_dir():
+        if proj_dir.is_dir() and any(proj_dir.iterdir()):
             if getattr(context.options, "sync", False):
                 logger.info(f"[{proj.name}] --sync requested: updating {proj_dir} to {proj.rev}")
                 git_safe_checkout_and_pull(proj_dir, proj.rev)
@@ -482,9 +483,11 @@ def do_setup(context: AppContext) -> None:
 
         # Case 2: Project is absent on disk.
         if should_use_prebuilt(context, proj):
-            if prebuilt_proj_dir.is_dir():
+            if prebuilt_proj_dir.is_dir() and any(p.is_file() for p in prebuilt_proj_dir.rglob("*")):
                 logger.info(f"[{proj.name}] Prebuilt already cached at {prebuilt_proj_dir}")
                 continue
+            if prebuilt_proj_dir.is_dir():
+                shutil.rmtree(prebuilt_proj_dir)
 
             is_noarch = proj.type == "assets"
             os_candidates = _ball_os_candidates(context, proj)

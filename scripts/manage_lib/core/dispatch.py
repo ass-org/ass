@@ -90,7 +90,7 @@ def dispatch_to_projects(
         proj_dir = context.paths.workspace_dir / dirname
         prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
 
-        if not proj_dir.is_dir():
+        if not (proj_dir.is_dir() and any(proj_dir.iterdir())):
             if prebuilt_proj_dir.is_dir():
                 logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir}, skipping {action_name}.")
                 continue
@@ -104,6 +104,13 @@ def dispatch_to_projects(
 
         hook_fn = load_project_hook(proj_dir, proj.name, action_name)
         if hook_fn is None:
+            if action_name == "test" and proj.type == "mod":
+                from ..ass.mods import verify_mod_package
+
+                logger.info(f"[{proj.name}] Running default mod verification & unit tests...")
+                verify_mod_package(context, proj_dir, proj.name)
+                ran_any = True
+                continue
             logger.info(f"[{proj.name}] No do_{action_name} hook in {proj_dir}/scripts/manage_hooks.py (no-op).")
             continue
 
@@ -135,7 +142,7 @@ def dispatch_build_to_projects(context: AppContext) -> bool:
         proj_dir = context.paths.workspace_dir / dirname
         prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
 
-        if not proj_dir.is_dir():
+        if not (proj_dir.is_dir() and any(proj_dir.iterdir())):
             if prebuilt_proj_dir.is_dir():
                 logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir}, skipping build.")
                 continue
