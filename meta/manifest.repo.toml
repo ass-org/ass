@@ -67,12 +67,12 @@ depends_on = [
 #  { name = "sdl", kind = "binary" },
 #  { name = "desktop", kind = "runtime" },
 #]
-#
-#[projects.mod-shader-hotreload]
-#type = "mod"
-#rev = "main"
-#depends_on = [
-#  { name = "sdk", kind = "binary" },
-#  { name = "sdl", kind = "binary" },
-#  { name = "desktop", kind = "runtime" },
-#]
+
+[projects.mod-shader-hotreload]
+type = "mod"
+rev = "v0.5.4"
+depends_on = [
+  { name = "sdk", kind = "binary" },
+  { name = "sdl", kind = "binary" },
+  { name = "desktop", kind = "runtime" },
+]
