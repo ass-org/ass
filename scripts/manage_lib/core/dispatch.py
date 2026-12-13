@@ -48,6 +48,9 @@ def should_use_prebuilt(context: AppContext, proj: ProjectConfig) -> bool:
     if context.options.project == proj.name:
         logger.warning(f"for {proj.name}? No because we are on the target project itself")
         return False
+    if proj.type == "sdk":
+        logger.warning(f"for {proj.name}? No because sdk is always built from source")
+        return False
     if context.options.from_source:
         logger.warning(f"for {proj.name}? No because --from-source flag")
         return False
