@@ -218,6 +218,28 @@ def stage_mod_shaders(context: AppContext, proj_dir: Path, dst_mod_dir: Path, *,
     return compile_shader_tree(src_shaders, dst_shaders, inc_dir, context.host.sys_platform, ws)
 
 
+def ensure_build_shader_compiler(context: AppContext) -> None:
+    """Ensure a build-time HLSL compiler is available for the host OS (downloads darwin shadercross if needed)."""
+    plat = context.host.sys_platform
+    if plat in ("linux", "steamrt"):
+        if not shutil.which("glslangValidator"):
+            logger.warning("[shaders] glslangValidator not found in PATH (install glslang-tools).")
+        return
+    if plat == "win32":
+        if not _find_dxc() and not _find_shadercross(context.paths.workspace_dir):
+            logger.info("[shaders] dxc.exe not in PATH; will probe Windows Kits or shadercross.")
+        return
+    if plat == "darwin":
+        if shutil.which("glslangValidator") and shutil.which("spirv-cross"):
+            return
+        if _find_shadercross(context.paths.workspace_dir) is not None:
+            return
+        from .externals import ensure_external
+
+        sc_dir = ensure_external(context, "sdl3_shadercross")
+        logger.info(f"[shaders] Staged build-time shadercross -> {sc_dir}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Compile ASS HLSL shaders to host-native format.")
     ap.add_argument("--src-dir", required=True, type=Path)

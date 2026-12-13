@@ -1,0 +1,14 @@
+# Shared external prebuilt dependencies for ASS.
+# Staged by `manage.py setup` into prebuilt/external/<os>/<lib>.
+
+[sdl3_shadercross]
+version = "3.0.0"
+license = "Zlib"
+project_home = "https://github.com/libsdl-org/SDL_shadercross"
+projects = ["mod-shader-hotreload"]
+linux_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-linux-x64.tar.gz"
+linux_sha256 = "81f56efa149da203ad99a7693a1cc6eb971fc585c06739ae622806e86383417c"
+darwin_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-darwin-arm64-x64.tar.gz"
+darwin_sha256 = "d9bbb2397580c18e48ff4a2840f3045351d81ef1b31ba75ca7792f0d032e4586"
+win32_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-windows-VC-x64.zip"
+win32_sha256 = "0d18cb29591e1c816d9a7b5f5cb8972b3e657c6953cdeae0180f73ad9d901f61"

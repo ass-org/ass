@@ -70,7 +70,8 @@ def collect_sbom(context: Any) -> dict[str, Any]:
             })
 
     externals: list[dict[str, str]] = []
-    for ext_toml in sorted(ws.glob("ass-*/meta/externals.toml")):
+    ext_tomls = [ws / "ass" / "meta" / "externals.toml", *sorted(ws.glob("ass-*/meta/externals.toml"))]
+    for ext_toml in ext_tomls:
         if not ext_toml.is_file():
             continue
         edata = tomllib.loads(ext_toml.read_text(encoding="utf-8"))

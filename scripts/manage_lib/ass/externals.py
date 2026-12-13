@@ -87,10 +87,32 @@ def _process_externals_toml(
             _setup_archive_external(f"{lib_name}-{plat}", url, dest_base / lib_name, dl_dir, sha256=sha)
 
 
+def ensure_external(context: AppContext, lib_name: str, *, dest_dir: Path | None = None) -> Path:
+    """Download and extract a named external dependency from ass/meta/externals.toml into prebuilt/external/<os>/<lib>."""
+    ext_toml = context.paths.workspace_dir / "ass" / "meta" / "externals.toml"
+    if not ext_toml.is_file():
+        raise FileNotFoundError(f"[externals] Missing {ext_toml}")
+    with ext_toml.open("rb") as f:
+        data = tomllib.load(f)
+    cfg = data.get(lib_name)
+    if not isinstance(cfg, dict):
+        raise KeyError(f"[externals] Unknown external '{lib_name}' in {ext_toml}")
+    plat = "linux" if context.host.sys_platform in ("linux", "steamrt") else context.host.sys_platform
+    url = cfg.get(f"{plat}_url") or cfg.get("download_url")
+    sha = cfg.get(f"{plat}_sha256") or cfg.get("sha256", "")
+    if not url:
+        raise ValueError(f"[externals] No URL for '{lib_name}' on platform '{plat}' in {ext_toml}")
+    dl_dir = context.paths.prebuilt_dir / "external" / "download"
+    target_dir = dest_dir or (external_os_dir(context) / lib_name)
+    _setup_archive_external(f"{lib_name}-{plat}", url, target_dir, dl_dir, sha256=sha)
+    return target_dir
+
+
 def setup_externals(context: AppContext) -> None:
     """
-    Download and extract per-project prebuilt external libraries from
-    `<project>/meta/externals.toml` into `<project>/external/<platform_dir>/<lib>`.
+    Download and extract shared externals from `ass/meta/externals.toml` into
+    `prebuilt/external/<os>/<lib>` and per-project externals from `<project>/meta/externals.toml`
+    into `<project>/external/<platform_dir>/<lib>`.
     Skipped unconditionally in --dist=distro (system pkg-config libraries are used).
     """
     if context.options.dist == "distro":
@@ -103,6 +125,14 @@ def setup_externals(context: AppContext) -> None:
     dl_dir = context.paths.prebuilt_dir / "external" / "download"
     plat = "linux" if context.host.sys_platform in ("linux", "steamrt") else context.host.sys_platform
     ordered = context.manifest.resolve_order(context.options.project, build_only=False)
+    target_projects = {p.name for p in ordered}
+    _process_externals_toml(
+        context.paths.workspace_dir / "ass" / "meta" / "externals.toml",
+        external_os_dir(context),
+        dl_dir,
+        plat,
+        target_projects,
+    )
     plat_dir = external_platform_dir(context)
     for proj in ordered:
         proj_dir = context.paths.workspace_dir / get_project_dirname(proj.name)
