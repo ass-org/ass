@@ -1,4 +1,4 @@
-name: source-only-bundle.yml
+name: source-and-docs
 
 on:
   push:
@@ -15,13 +15,16 @@ env:
   VERBOSE: "1"
 
 jobs:
-  sourceball:
+  source-and-docs:
     runs-on: ubuntu-24.04
     steps:
       - name: checkout ass
         uses: actions/checkout@v7
         with:
           path: ass
+
+      - name: install doxygen
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen
 
       - name: doctor
         working-directory: ass
@@ -37,20 +40,37 @@ jobs:
 
       - name: bundle sources
         working-directory: ass
-        run: python3 ./manage.py bundle all --dist=portable --source-only-bundle | grep "^ARTIFACT=" >> "$GITHUB_ENV"
+        run: |
+          art=$(python3 ./manage.py bundle all --dist=portable --source-only-bundle | grep "^ARTIFACT=" | cut -d= -f2-)
+          echo "SOURCE_ARTIFACT=$art" >> "$GITHUB_ENV"
+
+      - name: generate doxygen docs
+        working-directory: ass
+        run: |
+          art=$(python3 ./manage.py docs all | grep "^ARTIFACT=" | cut -d= -f2-)
+          echo "DOCS_ARTIFACT=$art" >> "$GITHUB_ENV"
 
       - name: upload sourceball
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.ARTIFACT }}
-          path: artifacts/${{ env.ARTIFACT }}
+          name: ${{ env.SOURCE_ARTIFACT }}
+          path: artifacts/${{ env.SOURCE_ARTIFACT }}
           compression-level: 0
+          retention-days: 90
+
+      - name: upload docs (no zip-in-zip)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.DOCS_ARTIFACT }}
+          path: artifacts/docs/
           retention-days: 90
 
       - name: publish release / prerelease
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
-          files: artifacts/${{ env.ARTIFACT }}
+          files: |
+            artifacts/${{ env.SOURCE_ARTIFACT }}
+            artifacts/${{ env.DOCS_ARTIFACT }}
           prerelease: ${{ contains(github.ref_name, '-rc') }}
           generate_release_notes: true
