@@ -20,9 +20,9 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from .build_helpers import build_output_dir, get_project_install_dir, resolve_dep_dir
-from .externals import external_os_dir
-from .model import AppContext
+from ..builders.build_helpers import build_output_dir, get_project_install_dir, resolve_dep_dir
+from ..ass.externals import external_os_dir
+from ..core.model import AppContext
 
 
 def resolve_sdl_dir(context: AppContext) -> Path | None:
@@ -31,7 +31,7 @@ def resolve_sdl_dir(context: AppContext) -> Path | None:
         return None
     for candidate in (
         get_project_install_dir(context, "sdl"),
-        context.paths.prebuilts_dir / "ass-sdl",
+        context.paths.prebuilt_dir / "ass-sdl",
         context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
         context.paths.workspace_dir / "ass-sdl" / "build-mac" / "stage",
         context.paths.workspace_dir / "ass-sdl" / "build-win" / "stage",
@@ -50,11 +50,17 @@ def prepare_ass_targets(context: AppContext, targets: list[dict[str, Any]]) -> l
     for tgt in targets:
         copy_t = dict(tgt)
         if sdk_dir and (sdk_dir / "include").is_dir():
-            sdk_inc = str(sdk_dir / "include")
-            copy_t["include_dirs"] = [
-                sdk_inc if inc == "../ass-sdk/include" else inc
-                for inc in copy_t.get("include_dirs", [])
-            ]
+            sdk_inc = sdk_dir / "include"
+            expanded_incs: list[str] = []
+            for inc in copy_t.get("include_dirs", []):
+                if inc == "../ass-sdk/include" or inc == str(sdk_inc):
+                    for sub in ("ass", "tx", "third_party"):
+                        if (sdk_inc / sub).is_dir():
+                            expanded_incs.append(str(sdk_inc / sub))
+                    expanded_incs.append(str(sdk_inc))
+                else:
+                    expanded_incs.append(inc)
+            copy_t["include_dirs"] = expanded_incs
         if copy_t.get("link_sdk") or copy_t.get("link_sdk_stubs"):
             sdk_lib_dir = None
             if sdk_dir and (sdk_dir / "lib").is_dir():
@@ -94,7 +100,7 @@ def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
         for lib_sub in ("lib", "lib64"):
             ldir = sdl_dir / lib_sub
             if ldir.is_dir():
-                for pattern in ("libSDL3.so*", "libSDL3_image.so*"):
+                for pattern in ("libSDL3.so*", "libSDL3_image.so*", "libforksdl.so*"):
                     for so in ldir.glob(pattern):
                         dst = dst_dir / so.name
                         if dst.exists() or dst.is_symlink():
@@ -116,6 +122,14 @@ def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
                 if dst_fw.exists():
                     shutil.rmtree(dst_fw)
                 shutil.copytree(fw, dst_fw, symlinks=True)
+        for lib_sub in ("lib", "lib64"):
+            ldir = sdl_dir / lib_sub
+            if ldir.is_dir():
+                for dylib in ldir.glob("libforksdl*.dylib"):
+                    dst = dst_dir / dylib.name
+                    if dst.exists() or dst.is_symlink():
+                        dst.unlink()
+                    shutil.copy2(dylib, dst, follow_symlinks=False)
 
 
 def resolve_ffmpeg_dir(context: AppContext) -> Path | None:
@@ -124,7 +138,7 @@ def resolve_ffmpeg_dir(context: AppContext) -> Path | None:
         return None
     for candidate in (
         get_project_install_dir(context, "ffmpeg"),
-        context.paths.prebuilts_dir / "ass-ffmpeg",
+        context.paths.prebuilt_dir / "ass-ffmpeg",
         context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
     ):
         if candidate.is_dir():
@@ -193,7 +207,17 @@ def stage_data_tree(src_data_dir: Path, dst_dir: Path, *, create_portable_marker
     """Copy a project's data/ tree into dst_dir/data/ and create ASS runtime directories."""
     dst_data = dst_dir / "data"
     if src_data_dir.is_dir():
-        shutil.copytree(src_data_dir, dst_data, dirs_exist_ok=True)
+        shutil.copytree(
+            src_data_dir,
+            dst_data,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("*.pot", "*.po"),
+        )
+    dst_locale = dst_data / "locale"
+    if dst_locale.is_dir():
+        for ext in ("*.pot", "*.po"):
+            for stale in dst_locale.rglob(ext):
+                stale.unlink()
     for sub in (
         "assets/fonts",
         "assets/9slice",
@@ -206,6 +230,47 @@ def stage_data_tree(src_data_dir: Path, dst_dir: Path, *, create_portable_marker
         (dst_data / sub).mkdir(parents=True, exist_ok=True)
     if create_portable_marker:
         (dst_dir / "portable.txt").write_text("portable\n", encoding="utf-8")
+
+
+def stage_portable_launchers(dst_dir: Path, *, is_windows: bool) -> None:
+    """Create root ass.sh / ass.cmd launcher scripts that forward ass.args + CLI args to bin/ass."""
+    if is_windows:
+        cmd_path = dst_dir / "ass.cmd"
+        cmd_path.write_text(
+            "@echo off\r\n"
+            "setlocal EnableDelayedExpansion\r\n"
+            "set \"ROOT=%~dp0\"\r\n"
+            "set \"EXTRA_ARGS=\"\r\n"
+            "if exist \"%ROOT%ass.args\" (\r\n"
+            "    for /f \"usebackq eol=# tokens=* delims=\" %%A in (\"%ROOT%ass.args\") do (\r\n"
+            "        if not \"%%~A\"==\"\" set \"EXTRA_ARGS=!EXTRA_ARGS! %%A\"\r\n"
+            "    )\r\n"
+            ")\r\n"
+            "\"%ROOT%bin\\ass.exe\" %EXTRA_ARGS% %*\r\n"
+            "exit /b %ERRORLEVEL%\r\n",
+            encoding="utf-8",
+        )
+    else:
+        sh_path = dst_dir / "ass.sh"
+        sh_path.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
+            "EXTRA_ARGS=()\n"
+            "if [[ -f \"$ROOT/ass.args\" ]]; then\n"
+            "    while IFS= read -r line || [[ -n \"$line\" ]]; do\n"
+            "        line=\"${line%%#*}\"\n"
+            "        line=\"${line#\"${line%%[![:space:]]*}\"}\"\n"
+            "        line=\"${line%\"${line##*[![:space:]]}\"}\"\n"
+            "        [[ -z \"$line\" ]] && continue\n"
+            "        # shellcheck disable=SC2206\n"
+            "        EXTRA_ARGS+=($line)\n"
+            "    done < \"$ROOT/ass.args\"\n"
+            "fi\n"
+            "exec \"$ROOT/bin/ass\" \"${EXTRA_ARGS[@]}\" \"$@\"\n",
+            encoding="utf-8",
+        )
+        sh_path.chmod(0o755)
 
 
 def generate_trusted_mods_manifest(mods_dir: Path, out_json_path: Path) -> None:

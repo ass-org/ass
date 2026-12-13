@@ -42,6 +42,7 @@ class ProjectConfig:
     type: str  # e.g., "sdk", "app", "companion", "mod"
     rev: str
     distributable: bool = True
+    macos_universal: bool = False
     depends_on: list[Dependency] = field(default_factory=list)
 
 
@@ -110,7 +111,7 @@ class OSInfo:
 @dataclass
 class WorkspacePaths:
     workspace_dir: Path
-    prebuilts_dir: Path
+    prebuilt_dir: Path
     installs_dir: Path
     artifacts_dir: Path
     assets_dir: Path

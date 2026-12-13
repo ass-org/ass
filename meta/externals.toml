@@ -1,9 +1,11 @@
 # ASS (Advanced Streaming Software) - Shared prebuilt external libraries
 # Used by manage.py setup for non-distro modes (portable, installer).
-# SDL3 is managed by its own project (`ass-sdl`).
+# SDL3 + forksdl are managed by their own project (`ass-sdl`).
 # In --dist=distro, system libraries (via pkg-config) are always used unconditionally.
 
 [sdl3_shadercross]
+version = "3.0.0"
+license = "Zlib"
 projects = ["desktop"]
 project_home = "https://github.com/libsdl-org/SDL_shadercross"
 linux_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-linux-x64.tar.gz"

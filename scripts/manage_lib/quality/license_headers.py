@@ -29,53 +29,20 @@ import difflib
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 
-C_LIKE_EXTENSIONS = {
-    ".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx", ".hxx",
-    ".m", ".mm", ".hlsl", ".glsl", ".rc", ".inl",
-}
+_CONFIG_PATH = Path(__file__).resolve().parents[3] / "meta" / "lint" / "license_header.toml"
+with _CONFIG_PATH.open("rb") as _f:
+    _CFG = tomllib.load(_f)
 
-HASH_EXTENSIONS = {
-    ".py", ".sh", ".bash", ".zsh", ".cmake",
-}
-
-HASH_FILENAMES = {
-    "CMakeLists.txt",
-    "meson.build",
-}
-
-EXCLUDED_DIRS = {
-    ".git",
-    "third_party",
-    "external",
-    "app_metadata",
-    "subprojects",
-    "vendor",
-    "node_modules",
-    "__pycache__",
-    "dist",
-    "bundle",
-}
-
-COPYRIGHT_LINE = "Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors."
-
-LICENSE_TEXT_LINES = [
-    "This file is part of ASS.",
-    "",
-    "ASS is free software: you can redistribute it and/or modify it under the terms of the Affero GNU",
-    "General Public License as published by the Free Software Foundation, either version 3 of the",
-    "License, or (at your option) any later version.",
-    "",
-    "ASS is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even",
-    "the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the Affero GNU",
-    "General Public License for more details.",
-    "",
-    "You should have received a copy of the Affero GNU General Public License along with ASS.",
-    "If not, see <https://www.gnu.org/licenses/>",
-    "",
-    COPYRIGHT_LINE,
-]
+C_LIKE_EXTENSIONS = set(_CFG["c_like_extensions"])
+HASH_EXTENSIONS = set(_CFG["hash_extensions"])
+HASH_FILENAMES = set(_CFG["hash_filenames"])
+EXCLUDED_DIRS = set(_CFG["excluded_dirs"])
+EXCLUDED_FILENAMES = set(_CFG["excluded_filenames"])
+COPYRIGHT_LINE = _CFG["copyright_line"]
+LICENSE_TEXT_LINES = [*_CFG["license_text_lines"], COPYRIGHT_LINE]
 
 TOP_C_BLOCK_RE = re.compile(
     r"^(?P<prefix>(?:[ \t]*#pragma\s+once[ \t]*\r?\n)?(?:[ \t]*\r?\n)*)"
@@ -92,6 +59,8 @@ def is_excluded_dir(name: str) -> bool:
 
 
 def detect_style(path: Path) -> str | None:
+    if path.name in EXCLUDED_FILENAMES:
+        return None
     if path.suffix.lower() in C_LIKE_EXTENSIONS:
         return "c"
     if path.suffix.lower() in HASH_EXTENSIONS or path.name in HASH_FILENAMES:
@@ -150,29 +119,55 @@ def compute_updated_content(text: str, style: str) -> str:
     return f"{prefix}{hash_block}{nl}{nl}{rest}"
 
 
+def _is_excluded_relpath(rel_posix: str) -> bool:
+    parts = rel_posix.split("/")[:-1]
+    if any(is_excluded_dir(part) for part in parts):
+        return True
+    padded = "/" + "/".join(parts) + "/"
+    return any("/" in excl and f"/{excl.strip('/')}/" in padded for excl in EXCLUDED_DIRS)
+
+
 def iter_source_files(roots: list[Path]):
+    import subprocess
     for root in roots:
         if root.is_file():
             if root.resolve() != SELF_PATH and detect_style(root):
                 yield root
             continue
+        if (root / ".git").exists():
+            res = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "-z"],
+                capture_output=True,
+                check=True,
+            )
+            for rel in sorted(res.stdout.decode("utf-8", errors="replace").split("\0")):
+                if not rel:
+                    continue
+                p = root / rel
+                if _is_excluded_relpath(rel):
+                    continue
+                if p.is_file() and p.resolve() != SELF_PATH and detect_style(p):
+                    yield p
+            continue
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(d for d in dirnames if not is_excluded_dir(d))
+            rel_dir = Path(dirpath).relative_to(root).as_posix()
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if not _is_excluded_relpath(f"{d}/x" if rel_dir == "." else f"{rel_dir}/{d}/x")
+            )
             for fname in sorted(filenames):
                 p = Path(dirpath) / fname
                 if p.resolve() != SELF_PATH and detect_style(p):
                     yield p
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Check/update AGPLv3 license & copyright headers.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Files or directories to scan")
-    parser.add_argument("--check-only", action="store_true", help="Non-interactive check (exit 1 if changes needed)")
-    parser.add_argument("--yes", action="store_true", help="Apply all changes without prompting")
-    args = parser.parse_args()
-
+def check_license_headers(
+    roots: list[Path], *, check_only: bool = True, yes: bool = False, verbose: bool = False
+) -> int:
     pending: list[tuple[Path, str, str]] = []
-    for path in iter_source_files(args.paths):
+    for path in iter_source_files(roots):
+        if verbose:
+            print(f"Checking {path}")
         style = detect_style(path)
         if not style:
             continue
@@ -188,12 +183,26 @@ def main() -> int:
         print("All checked files have up-to-date license and copyright headers.")
         return 0
 
-    if args.check_only:
+    if check_only:
         for path, _, _ in pending:
             print(f"Non-compliant license header: {path}", file=sys.stderr)
         return 1
 
-    apply_all = args.yes
+    apply_all = yes
+    return _apply_pending_headers(pending, apply_all)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Check/update AGPLv3 license & copyright headers.")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Files or directories to scan")
+    parser.add_argument("--check-only", action="store_true", help="Non-interactive check (exit 1 if changes needed)")
+    parser.add_argument("--yes", action="store_true", help="Apply all changes without prompting")
+    parser.add_argument("-v", "--verbose", action="store_true", help="List each checked file")
+    args = parser.parse_args()
+    return check_license_headers(args.paths, check_only=args.check_only, yes=args.yes, verbose=args.verbose)
+
+
+def _apply_pending_headers(pending: list[tuple[Path, str, str]], apply_all: bool) -> int:
     for path, orig, updated in pending:
         diff = difflib.unified_diff(
             orig.splitlines(keepends=True),

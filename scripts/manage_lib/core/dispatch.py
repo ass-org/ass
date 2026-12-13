@@ -20,8 +20,8 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-from .model import AppContext, ProjectConfig
-from .utils import get_project_dirname
+from ..core.model import AppContext, ProjectConfig
+from ..core.utils import get_project_dirname
 
 logger = logging.getLogger(__name__)
 
@@ -81,14 +81,14 @@ def dispatch_to_projects(
         if proj.name not in build_names:
             dirname = get_project_dirname(proj.name)
             proj_dir = context.paths.workspace_dir / dirname
-            prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+            prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
             if not proj_dir.is_dir() and prebuilt_proj_dir.is_dir():
                 logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir} (headers/runtime).")
 
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
-        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
 
         if not proj_dir.is_dir():
             if prebuilt_proj_dir.is_dir():
@@ -126,14 +126,14 @@ def dispatch_build_to_projects(context: AppContext) -> bool:
         if proj.name not in build_names:
             dirname = get_project_dirname(proj.name)
             proj_dir = context.paths.workspace_dir / dirname
-            prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+            prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
             if not proj_dir.is_dir() and prebuilt_proj_dir.is_dir():
                 logger.info(f"[{proj.name}] Using prebuilt at {prebuilt_proj_dir} (headers/runtime).")
 
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
-        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
 
         if not proj_dir.is_dir():
             if prebuilt_proj_dir.is_dir():

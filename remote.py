@@ -155,12 +155,32 @@ def _is_sync_excluded(rel_posix: str, name: str, excludes: list[str]) -> bool:
         if not norm:
             continue
         if "/" in norm:
-            if rel_posix == norm or fnmatch.fnmatch(rel_posix, norm):
+            # Anchored, segment-wise glob ("ass-*/third_party" does not match "ass-sdk/include/third_party")
+            rel_parts, pat_parts = rel_posix.split("/"), norm.split("/")
+            if len(rel_parts) == len(pat_parts) and all(fnmatch.fnmatch(r, q) for r, q in zip(rel_parts, pat_parts)):
                 return True
         else:
             if name == norm or fnmatch.fnmatch(name, norm):
                 return True
     return False
+
+
+def _known_projects() -> set[str]:
+    """Project names from the manifest (MANIFEST_DIR or meta/), plus the orchestrator itself ('ass')."""
+    mf = os.getenv("MANIFEST_DIR")
+    path = (Path(mf).resolve() if mf else ROOT_DIR / "meta") / "manifest.repo.toml"
+    names = {"ass"}
+    if path.is_file():
+        with path.open("rb") as f:
+            names |= set(tomllib.load(f).get("projects", {}))
+    return names
+
+
+def _validate_project_names(parser: argparse.ArgumentParser, names: list[str], allow_all: bool) -> None:
+    known = _known_projects()
+    bad = [n for n in names if not (allow_all and n == "all") and n.removeprefix("ass-") not in known and n not in known]
+    if bad:
+        parser.error(f"unknown project(s): {', '.join(bad)} (known: {', '.join(sorted(known))}{', all' if allow_all else ''})")
 
 
 def _compute_sync_excludes(
@@ -171,7 +191,7 @@ def _compute_sync_excludes(
 ) -> list[str]:
     excludes = list(cfg.sync_excludes)
     effective_only = only_projects if only_projects is not None else host.sync_projects
-    if effective_only is not None:
+    if effective_only is not None and "all" not in effective_only:
         allowed = {"ass"}
         for p in effective_only:
             allowed.add(p)
@@ -214,10 +234,17 @@ def sync_workspace(
         return
     if host.os_name == "win32":
         ws_q = shlex.quote(host.workspace)
+        # Only wipe project dirs that are actually part of this sync; excluded ones are left untouched.
+        synced_dirs = sorted(
+            e.name
+            for e in WORKSPACE_DIR.iterdir()
+            if e.is_dir() and (e.name == "ass" or e.name.startswith("ass-")) and not _is_sync_excluded(e.name, e.name, excludes)
+        )
+        dirs_q = " ".join(f"{ws_q}/{shlex.quote(d)}" for d in synced_dirs)
         _ssh_run(
             host,
             f"mkdir -p {ws_q} && "
-            f"for d in {ws_q}/ass {ws_q}/ass-*; do "
+            f"for d in {dirs_q}; do "
             f"if [ -d \"$d\" ]; then /usr/bin/find \"$d\" -mindepth 1 -maxdepth 1 "
             f"! -name 'build-win' ! -name 'download' ! -name '.git' -exec rm -rf {{}} +; fi; done",
         )
@@ -358,6 +385,17 @@ def run_manage(
 
 def _fetch_remote_dir(host: RemoteHost, remote_dir: str, local_dir: Path, *, delete: bool = False, check: bool = True) -> None:
     local_dir.mkdir(parents=True, exist_ok=True)
+    if host.transport != "ssh":
+        if Path(remote_dir).resolve() == local_dir.resolve():
+            logger.info(f"[{host.name}] Skipping fetch (container shares local directory {local_dir}).")
+            return
+        cmd = ["rsync", "-az"]
+        if delete:
+            cmd.append("--delete")
+        cmd += [f"{remote_dir}/", f"{local_dir}/"]
+        logger.warning(f"[{host.name}] $ {shlex.join(cmd)}")
+        subprocess.run(cmd, check=check)
+        return
     if host.os_name == "win32":
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
         remote_tar = f'{bash_exe} -c "tar -czf - -C {remote_dir} ."'
@@ -389,7 +427,7 @@ def run_valgrind(cfg: RemoteConfig, host: RemoteHost, project: str, dist: str, b
     run_manage(host, "build", project, dist, build_type, [], from_source=cfg.default_from_source)
     dirname = "ass" if project == "ass" else f"ass-{project}"
     bdir = f"{host.workspace}/{dirname}/build-lin/{build_type}"
-    _ssh_run(host, f"meson test -C {shlex.quote(bdir)} --wrap=valgrind -v")
+    _ssh_run(host, f"meson test -C {shlex.quote(bdir)} --wrap=valgrind --timeout-multiplier 10 -v")
 
 
 def run_functional_tests(
@@ -465,26 +503,37 @@ def _execute_across_hosts(
         sys.exit(1)
 
 
+def _complete(topic: str) -> None:
+    """Hidden helper for shell completion scripts: print one candidate per line (never fails loudly)."""
+    if topic == "hosts":
+        cfg_path = Path(os.getenv("REMOTE_CONFIG", str(DEFAULT_CONFIG)))
+        if cfg_path.is_file():
+            print("\n".join(load_remote_config(cfg_path).hosts))
+    elif topic == "projects":
+        print("\n".join(sorted(_known_projects() - {"ass"})))
+
+
 def main() -> None:
+    if len(sys.argv) >= 3 and sys.argv[1] == "_complete":
+        _complete(sys.argv[2])
+        return
     parser = argparse.ArgumentParser(
         prog="./remote.py",
-        description="One-way sync & remote multi-OS build/test orchestration over SSH.",
+        description="One-way sync & remote multi-OS build/test orchestration over SSH & containers.",
+        epilog="Special command: './remote.py list' lists configured remote hosts.",
     )
     parser.add_argument("--config", type=Path, default=None, help="Path to remote.toml (default: meta/remote.toml)")
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging")
     parser.add_argument("--parallel", action="store_true", help="Run multi-host ('all') commands in parallel")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    sub.add_parser("list", help="List configured remote hosts")
+    parser.add_argument("host", help="Host name from remote.toml, 'all', or 'list'")
+    sub = parser.add_subparsers(dest="command", metavar="<command>")
 
     p_sync = sub.add_parser("sync", help="One-way sync local workspace (with --delete) to host(s)")
-    p_sync.add_argument("host", help="Host name from remote.toml or 'all'")
-    p_sync.add_argument("--only-projects", nargs="+", default=None, help="Only sync these projects (plus 'ass')")
+    p_sync.add_argument("projects", nargs="*", default=[], help="Projects to sync (plus 'ass'). Omit for the host's sync_projects default (remote.toml), 'all' for everything")
     p_sync.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
-    for act in ("doctor", "setup", "build", "test", "install", "bundle", "clean"):
+    for act in ("doctor", "setup", "build", "test", "install", "bundle", "clean", "lint", "docs", "qa", "package"):
         p_act = sub.add_parser(act, help=f"Forward 'manage.py {act}' to host(s)")
-        p_act.add_argument("host", help="Host name from remote.toml or 'all'")
         p_act.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
         p_act.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
         p_act.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
@@ -492,9 +541,8 @@ def main() -> None:
         p_act.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
         p_act.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
 
-    p_run = sub.add_parser("run", help="[Legacy] Sync-free alias to forward a manage.py action to host(s)")
-    p_run.add_argument("host", help="Host name from remote.toml or 'all'")
-    p_run.add_argument("action", help="manage.py action (doctor, configure, make, test, install, bundle, clean)")
+    p_run = sub.add_parser("run", help="[Legacy] Forward a manage.py action to host(s)")
+    p_run.add_argument("action", help="manage.py action (doctor, setup, build, test, install, bundle, clean)")
     p_run.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
     p_run.add_argument("--gui", action="store_true", help="Dispatch manage.py via remote gui_runner.py (requires --timeout)")
     p_run.add_argument("--timeout", type=int, default=None, help="Mandatory timeout in seconds when using --gui")
@@ -502,8 +550,7 @@ def main() -> None:
     p_run.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
     p_run.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
 
-    p_verify = sub.add_parser("verify", help="Sync and run configure -> make -> test -> install -> bundle on host(s)")
-    p_verify.add_argument("host", help="Host name from remote.toml or 'all'")
+    p_verify = sub.add_parser("verify", help="Run setup -> build -> test -> install -> bundle on host(s)")
     p_verify.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
     p_verify.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
     p_verify.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
@@ -511,7 +558,6 @@ def main() -> None:
     p_verify.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
 
     p_clean = sub.add_parser("clean-build", help="Wipe remote build/install dirs then run full verify")
-    p_clean.add_argument("host", help="Host name from remote.toml or 'all'")
     p_clean.add_argument("project", nargs="?", default="desktop", help="Project name or 'all' (default: desktop)")
     p_clean.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
     p_clean.add_argument("--from-source", action="store_true", default=None, help="Pass --from-source to manage.py setup/build")
@@ -519,21 +565,17 @@ def main() -> None:
     p_clean.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
 
     p_vg = sub.add_parser("valgrind", help="Run unit tests under Valgrind/Memcheck on a Linux host")
-    p_vg.add_argument("host", help="Linux host name from remote.toml")
     p_vg.add_argument("project", nargs="?", default="desktop", help="Project name (default: desktop)")
     p_vg.add_argument("--dist", default=None, help="Override manage.py --dist (portable|installer|distro)")
     p_vg.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
 
     p_ft = sub.add_parser("functional-test", help="Run real-GPU functional test suite on a host and fetch report")
-    p_ft.add_argument("host", help="Host name from remote.toml")
     p_ft.add_argument("--no-fetch", action="store_true", help="Do not fetch report/screenshots back locally")
     p_ft.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to run_functional_tests.py")
 
-    p_fetch = sub.add_parser("fetch-artifacts", help="Fetch remote artifacts/ into local workspace artifacts/")
-    p_fetch.add_argument("host", help="Host name from remote.toml or 'all'")
+    sub.add_parser("fetch-artifacts", help="Fetch remote artifacts/ into local workspace artifacts/")
 
     p_cmd = sub.add_parser("cmd", help="Run an arbitrary shell command on a host (with its configured env)")
-    p_cmd.add_argument("host", help="Host name from remote.toml")
     p_cmd.add_argument("remote_args", nargs=argparse.REMAINDER, help="Command to execute on remote host")
 
     raw_argv = sys.argv[1:]
@@ -552,13 +594,20 @@ def main() -> None:
     cfg_path = args.config or Path(os.getenv("REMOTE_CONFIG", str(DEFAULT_CONFIG)))
     cfg = load_remote_config(cfg_path)
 
-    if args.command == "list":
+    if args.host == "list" or args.command == "list":
         for h in cfg.hosts.values():
             gpu = "gpu" if h.has_gpu else "no-gpu"
             print(f"{h.name:14s}  os={h.os_name:8s}  ssh={h.ssh:14s}  {gpu:6s}  ws={h.workspace}")
         return
+    if not args.command:
+        parser.error("the following arguments are required: command")
 
     if args.command == "sync":
+        _validate_project_names(parser, args.projects, allow_all=True)
+        _validate_project_names(parser, args.exclude_projects or [], allow_all=False)
+        args.only_projects = None
+        if args.projects:
+            args.only_projects = list(dict.fromkeys(args.projects))
         _execute_across_hosts(
             _resolve_hosts(cfg, args.host),
             lambda h: sync_workspace(cfg, h, args.only_projects, args.exclude_projects),
@@ -566,7 +615,7 @@ def main() -> None:
         )
         return
 
-    if args.command in ("run", "doctor", "setup", "build", "test", "install", "bundle", "clean"):
+    if args.command in ("run", "doctor", "setup", "build", "test", "install", "bundle", "clean", "lint", "docs", "qa", "package"):
         act_name = args.action if args.command == "run" else args.command
         dist = args.dist or cfg.default_dist
         from_source = cfg.default_from_source if args.from_source is None else args.from_source
@@ -646,4 +695,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        logging.error(f"Remote command failed (exit {exc.returncode})")
+        sys.exit(exc.returncode or 1)

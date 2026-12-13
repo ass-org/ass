@@ -24,12 +24,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .externals import external_pkgconfig_paths
-from .model import AppContext, ProjectConfig
-from .msbuild_gen import generate_msbuild_project
-from .utils import get_project_dirname, resolve_install_root, run_cmd
-from .versioning import generate_project_version
-from .xcode_gen import generate_xcode_project
+from ..ass.externals import external_pkgconfig_paths
+from ..core.model import AppContext, ProjectConfig
+from ..builders.msbuild_gen import generate_msbuild_project
+from ..core.utils import get_project_dirname, resolve_install_root, run_cmd
+from ..core.versioning import generate_project_version
+from ..builders.xcode_gen import generate_xcode_project
 
 logger = logging.getLogger(__name__)
 
@@ -154,8 +154,9 @@ def doctor_native_project(
     require_tools(proj.name, tools)
 
 
-def meson_build_dir(proj_dir: Path, build_type: str) -> Path:
-    return proj_dir / "build-lin" / build_type
+def meson_build_dir(proj_dir: Path, build_type: str, sanitize: str | None = None) -> Path:
+    suffix = f"-{sanitize.replace(',', '_')}" if sanitize else ""
+    return proj_dir / "build-lin" / f"{build_type}{suffix}"
 
 
 def _meson_buildtype(build_type: str) -> str:
@@ -173,13 +174,16 @@ def resolve_dep_dir(context: AppContext, dep_name: str) -> Path | None:
     inst = get_project_install_dir(context, dep_name)
     if inst.is_dir():
         return inst
-    pre = context.paths.prebuilts_dir / get_project_dirname(dep_name)
+    pre = context.paths.prebuilt_dir / get_project_dirname(dep_name)
     if pre.is_dir():
         return pre
     src = context.paths.workspace_dir / get_project_dirname(dep_name)
-    stage = src / "build" / "stage"
-    if stage.is_dir():
-        return stage
+    plat_dir = {"linux": "build-lin", "steamrt": "build-steamrt4", "darwin": "build-mac", "win32": "build-win"}.get(
+        context.host.sys_platform, "build"
+    )
+    for stage in (src / plat_dir / "stage", src / "build" / "stage"):
+        if stage.is_dir():
+            return stage
     if src.is_dir():
         return src
     return None
@@ -215,7 +219,9 @@ def configure_native_project(
     plat = context.host.sys_platform
 
     if plat in ("linux", "steamrt"):
-        bdir = meson_build_dir(proj_dir, context.options.build_type)
+        sanitize = getattr(context.options, "sanitize", None)
+        coverage = getattr(context.options, "coverage", False)
+        bdir = meson_build_dir(proj_dir, context.options.build_type, sanitize)
         mtype = _meson_buildtype(context.options.build_type)
         if context.options.dist == "distro":
             cli_prefix = getattr(context.options, "install_prefix", None)
@@ -227,10 +233,12 @@ def configure_native_project(
             prev = os.environ.get("PKG_CONFIG_PATH", "")
             joined = os.pathsep.join([*(str(p) for p in pc_paths), *([prev] if prev else [])])
             os.environ["PKG_CONFIG_PATH"] = joined
+        san_args = [f"-Db_sanitize={sanitize}"] if sanitize else []
+        cov_args = ["-Db_coverage=true"] if coverage else []
         if (bdir / "build.ninja").is_file():
-            run_cmd(proj_dir, ["meson", "configure", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}"])
+            run_cmd(proj_dir, ["meson", "configure", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}", *san_args, *cov_args])
         else:
-            run_cmd(proj_dir, ["meson", "setup", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}"])
+            run_cmd(proj_dir, ["meson", "setup", str(bdir), f"--buildtype={mtype}", f"--prefix={prefix}", *san_args, *cov_args])
     elif plat == "darwin":
         final_targets = target_enricher(context, targets) if target_enricher else targets
         generate_xcode_project(proj_dir, get_project_dirname(proj.name), final_targets)

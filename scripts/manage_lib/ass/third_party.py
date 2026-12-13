@@ -28,8 +28,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from .model import AppContext
-from .utils import download_file, extract_archive
+from ..core.model import AppContext
+from ..core.utils import download_file, extract_archive
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +163,11 @@ def setup_third_party(context: AppContext, proj_dir: Path, manifest_rel: str = "
             (stage_dir / STAMP_FILENAME).write_text(expected_stamp + "\n", encoding="utf-8")
 
             if dest_dir.exists():
+                for lic_file in dest_dir.iterdir():
+                    if lic_file.is_file() and "license" in lic_file.name.lower():
+                        dst_lic = stage_dir / lic_file.name
+                        if not dst_lic.exists():
+                            shutil.copyfile(lic_file, dst_lic)
                 shutil.rmtree(dest_dir)
             stage_dir.rename(dest_dir)
         except BaseException:

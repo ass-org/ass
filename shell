@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# ASS Workspace Shell — launches an interactive bash with manage.py & remote.py completions loaded.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+cd "$WORKSPACE_ROOT" || exit 1
+exec bash --rcfile ass/scripts/completions/shell.bashrc -i

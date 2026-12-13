@@ -19,29 +19,29 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from .model import AppContext
-from .utils import download_file, extract_archive
+from ..core.model import AppContext
+from ..core.utils import download_file, extract_archive
 
 logger = logging.getLogger(__name__)
 
 
 def external_os_dir(context: AppContext) -> Path:
     plat = "linux" if context.host.sys_platform in ("linux", "steamrt") else context.host.sys_platform
-    return context.paths.prebuilts_dir / "external" / plat
+    return context.paths.prebuilt_dir / "external" / plat
 
 
 def external_pkgconfig_paths(context: AppContext) -> list[Path]:
     # Always include ass-sdl pkgconfig paths so forksdl.pc is discoverable even in distro/steamrt
     roots = [
         context.paths.installs_dir / "ass-sdl",
-        context.paths.prebuilts_dir / "ass-sdl",
+        context.paths.prebuilt_dir / "ass-sdl",
         context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
     ]
     if context.options.dist != "distro":
         roots += [
             external_os_dir(context),
             context.paths.installs_dir / "ass-ffmpeg",
-            context.paths.prebuilts_dir / "ass-ffmpeg",
+            context.paths.prebuilt_dir / "ass-ffmpeg",
             context.paths.workspace_dir / "ass-ffmpeg" / "build" / "stage",
         ]
     found: set[Path] = set()
@@ -79,7 +79,7 @@ def setup_externals(context: AppContext) -> None:
         data = tomllib.load(f)
 
     ext_dir = external_os_dir(context)
-    dl_dir = context.paths.prebuilts_dir / "external" / "download"
+    dl_dir = context.paths.prebuilt_dir / "external" / "download"
     plat = "linux" if context.host.sys_platform in ("linux", "steamrt") else context.host.sys_platform
     url_key = f"{plat}_url"
     sha_key = f"{plat}_sha256"

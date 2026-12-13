@@ -18,6 +18,7 @@
 import argparse
 import logging
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,23 +32,26 @@ ROOT_DIR = Path(__file__).resolve().parent
 WORKSPACE_DIR = ROOT_DIR.parent
 
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
-from manage_lib.actions import (
+from manage_lib.core.actions import (
     do_build,
     do_bundle,
     do_clean,
     do_codesign,
+    do_docs,
     do_doctor,
     do_install,
     do_lint,
+    do_package,
+    do_qa,
     do_setup,
     do_test,
     do_tree,
     do_verify,
     do_version,
 )
-from manage_lib.manifest import load_manifest
-from manage_lib.model import AppContext, WorkspacePaths
-from manage_lib.utils import detect_os
+from manage_lib.core.manifest import load_manifest
+from manage_lib.core.model import AppContext, WorkspacePaths
+from manage_lib.core.utils import detect_os
 
 DISTS = ["portable", "installer", "distro"]
 BUILD_TYPES = ["Debug", "RelWithDebInfo"]
@@ -95,6 +99,11 @@ def _add_common_action_args(
     )
 
 
+def _do_complete(context: AppContext) -> None:
+    if context.options.topic == "projects":
+        print("\n".join(context.manifest.projects))
+
+
 def main() -> None:
     host=detect_os()
     prog="./manage.py"
@@ -134,9 +143,10 @@ def main() -> None:
     p_doctor = action_subparsers.add_parser("doctor", help="Check host system prerequisites")
     _add_common_action_args(p_doctor, default_project="all")
     p_doctor.add_argument("--skip-build-checks", action="store_true", help="Skip checking build system tools in PATH (for non build contexts)")
+    p_doctor.add_argument("--dev", action="store_true", help="Check developer tools (doxygen, clang-tidy, clang-format, cppcheck, shellcheck, ruff)")
     p_doctor.set_defaults(func=do_doctor)
 
-    p_setup = action_subparsers.add_parser("setup", help="Prepare workspace (prebuilts / git clones)")
+    p_setup = action_subparsers.add_parser("setup", help="Prepare workspace (prebuilt / git clones)")
     _add_common_action_args(p_setup, default_project="desktop", with_from_source=True, with_build_type=True)
     p_setup.add_argument(
         "--sync",
@@ -171,6 +181,7 @@ def main() -> None:
         default=False,
         help="Only run configure/IDE-generation on the target project (upstream deps are still built)",
     )
+    p_build.add_argument("--sanitize", default=None, help="Enable Meson sanitizer (e.g. address,undefined or thread)")
     p_build.set_defaults(func=do_build)
 
     p_test = action_subparsers.add_parser("test", help="Run test suites")
@@ -178,6 +189,9 @@ def main() -> None:
     p_test.add_argument("--valgrind", action="store_true", help="Run unit tests under Valgrind/Memcheck (Linux)")
     p_test.add_argument("--functional", action="store_true", help="Run real-GPU functional test suite")
     p_test.add_argument("--without-gpu", action="store_true", help="Only run tests that do not require a GPU")
+    p_test.add_argument("--stress", action="store_true", help="Run stress/fuzz test suites")
+    p_test.add_argument("--sanitize", default=None, help="Run tests from sanitized Meson build (e.g. address,undefined or thread)")
+    p_test.add_argument("--coverage", action="store_true", help="Enable Meson code coverage (-Db_coverage=true)")
     p_test.set_defaults(func=do_test)
 
     p_codesign = action_subparsers.add_parser("codesign", help="Sign executables (not for mods)")
@@ -211,11 +225,41 @@ def main() -> None:
     p_lint.add_argument("--cppcheck", action="store_true", help="Run cppcheck (C/C++ static analysis & unused functions)")
     p_lint.add_argument("--clang-tidy", action="store_true", help="Run clang-tidy using Meson compile_commands.json")
     p_lint.add_argument("--clang-format", action="store_true", help="Run clang-format --dry-run --Werror")
-    p_lint.add_argument("--dead-code", action="store_true", help="Run linker-based dead-code detection (Linux)")
+    p_lint.add_argument("--staged", action="store_true", help="Limit --clang-format to git staged files")
     p_lint.add_argument("--vulture", action="store_true", help="Run vulture (Python dead-code detection)")
     p_lint.add_argument("--licenses", action="store_true", help="Run add_license_header.py --check-only")
+    p_lint.add_argument("--abi", action="store_true", help="Check ass-sdk public headers and .def symbol exports")
     p_lint.add_argument("--install-hooks", action="store_true", help="Install git pre-commit hooks across workspace repos")
     p_lint.set_defaults(func=do_lint)
+
+    # Hidden helper for shell completion scripts (not listed in -h)
+    p_complete = action_subparsers.add_parser("_complete")
+    # argparse (<=3.13) lists add_parser(help=SUPPRESS) entries as '==SUPPRESS=='; drop the help entry instead
+    action_subparsers._choices_actions = [a for a in action_subparsers._choices_actions if a.dest != "_complete"]
+    p_complete.add_argument("topic", choices=["projects"])
+    p_complete.set_defaults(func=_do_complete)
+
+    p_docs = action_subparsers.add_parser("docs", help="Generate Doxygen API documentation (sdk, desktop, tx, all)")
+    p_docs.add_argument("project", nargs="?", default="all", help="Target: all (default), sdk, desktop, or tx")
+    p_docs.set_defaults(func=do_docs)
+
+    p_qa = action_subparsers.add_parser("qa", help="Run quality assurance checks (SBOM, SPDX, SLOC count)")
+    _add_common_action_args(p_qa, default_project="all", with_build_type=True)
+    p_qa.add_argument("--sbom", action="store_true", help="Inventory projects, third_party/, externals, direct_deps, and runtime loads")
+    p_qa.add_argument("--spdx", nargs="?", const="artifacts/SBOM.spdx.json", default=None, help="Write SPDX 3.0.1 JSON-LD SBOM to PATH (default: artifacts/SBOM.spdx.json)")
+    p_qa.add_argument("--sloccount", action="store_true", help="Count source lines of code (excluding third_party and generated headers)")
+    p_qa.add_argument("--wide", action="store_true", help="Display wide output format for --sloccount")
+    p_qa.add_argument("--details", action="store_true", help="Display per-file SLOC details for --sloccount")
+    p_qa.set_defaults(func=do_qa)
+
+    p_package = action_subparsers.add_parser("package", help="Build native Linux distro packages into artifacts/<distro>[-<version>]/")
+    _add_common_action_args(p_package, default_project="all")
+    distro_group = p_package.add_mutually_exclusive_group(required=True)
+    for _d in ("debian", "ubuntu", "fedora", "arch", "gentoo", "opensuse", "alpine"):
+        distro_group.add_argument(f"--{_d}", action="store_true", help=f"Build packages for {_d}")
+    p_package.add_argument("--distro-version", default=None, help="Target distro version/codename (e.g. bookworm, 12, 24.04)")
+    p_package.add_argument("--pkg-version", default=None, help="Override package version (e.g. v0.5.3 or 3.0.0)")
+    p_package.set_defaults(func=do_package)
 
     options = parser.parse_args()
 
@@ -238,13 +282,17 @@ def main() -> None:
         manifest=load_manifest(options.manifest_dir),
         paths=WorkspacePaths(
             workspace_dir=WORKSPACE_DIR,
-            prebuilts_dir=WORKSPACE_DIR / "prebuilt",
+            prebuilt_dir=WORKSPACE_DIR / "prebuilt",
             installs_dir=WORKSPACE_DIR / "install",
             artifacts_dir=WORKSPACE_DIR / "artifacts",
             assets_dir=WORKSPACE_DIR / "assets",
         ),
     )
-    options.func(context)
+    try:
+        options.func(context)
+    except subprocess.CalledProcessError as exc:
+        logging.error(f"Command failed (exit {exc.returncode}): {exc.cmd}")
+        sys.exit(exc.returncode or 1)
 
 
 if __name__ == "__main__":

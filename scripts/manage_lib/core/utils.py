@@ -30,7 +30,7 @@ import urllib.request
 import zipfile
 from collections.abc import Iterable
 from pathlib import Path
-from .model import OSInfo, ProjectConfig
+from ..core.model import OSInfo, ProjectConfig
 
 logger = logging.getLogger(__name__)
 
@@ -156,23 +156,24 @@ def format_ball_filename(
     return Path(rel).name
 
 
-def verify_sha256(path: Path, expected: str) -> None:
-    """Verify a file's SHA-256 digest when an expected hex digest is provided."""
+def verify_sha256(path: Path, expected: str, algo: str = "sha256") -> None:
+    """Verify a file's digest (SHA-256 by default, e.g. algo="sha1" for upstreams publishing only SHA-1)."""
     if not expected:
         return
-    h = hashlib.sha256()
+    h = hashlib.new(algo)
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     actual = h.hexdigest().lower()
     if actual != expected.lower():
-        raise RuntimeError(f"SHA256 mismatch for {path.name}: expected {expected}, got {actual}")
+        raise RuntimeError(f"{algo.upper()} mismatch for {path.name}: expected {expected}, got {actual}")
 
 
-def download_file(url: str, dest: Path, *, sha256: str = "") -> None:
+def download_file(url: str, dest: Path, *, sha256: str = "", sha1: str = "") -> None:
     """Download url to dest (skipping if already cached and non-empty), with optional SHA-256 check."""
     if dest.is_file() and dest.stat().st_size > 0:
         verify_sha256(dest, sha256)
+        verify_sha256(dest, sha1, "sha1")
         logger.info(f"Cached: {dest.name}")
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -184,6 +185,7 @@ def download_file(url: str, dest: Path, *, sha256: str = "") -> None:
         else:
             urllib.request.urlretrieve(url, tmp_dest)
         verify_sha256(tmp_dest, sha256)
+        verify_sha256(tmp_dest, sha1, "sha1")
         tmp_dest.replace(dest)
     except BaseException:
         tmp_dest.unlink(missing_ok=True)

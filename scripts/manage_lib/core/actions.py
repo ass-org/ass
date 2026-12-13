@@ -21,13 +21,13 @@ import sys
 import urllib.error
 from pathlib import Path
 
-from .build_helpers import get_project_install_dir
-from .dispatch import dispatch_build_to_projects, dispatch_to_projects, should_use_prebuilt
-from .externals import setup_externals
-from .model import AppContext
-from .third_party import setup_third_party
-from .tree import list_like_find
-from .utils import (
+from ..builders.build_helpers import get_project_install_dir
+from ..core.dispatch import dispatch_build_to_projects, dispatch_to_projects, should_use_prebuilt
+from ..ass.externals import setup_externals
+from ..core.model import AppContext, ProjectConfig
+from ..ass.third_party import setup_third_party
+from ..core.tree import list_like_find
+from ..core.utils import (
     copy_dirs_with_excludes,
     create_tar_xz_archive,
     create_zip_archive,
@@ -42,7 +42,7 @@ from .utils import (
     git_safe_checkout_and_pull,
     run_cmd,
 )
-from .versioning import generate_project_version
+from ..core.versioning import generate_project_version
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +97,148 @@ def do_verify(context: AppContext) -> None:
     do_bundle(context)
 
 
+def do_docs(context: AppContext) -> None:
+    """Generate Doxygen API documentation for public (ass-sdk) and internal (ass-desktop, ass-tx) APIs."""
+    doxygen_bin = shutil.which("doxygen")
+    if not doxygen_bin:
+        raise FileNotFoundError("doxygen not found in PATH; install doxygen to generate API docs.")
+    import tempfile
+    import tomllib
+
+    ws = context.paths.workspace_dir
+    docs_cfg_path = ws / "ass" / "meta" / "docs.toml"
+    docs_cfg = {}
+    if docs_cfg_path.is_file():
+        with open(docs_cfg_path, "rb") as f:
+            docs_cfg = tomllib.load(f)
+    exclude_patterns: list[str] = docs_cfg.get("exclude_patterns", ["*/third_party/*"])
+    exclude_line = f"EXCLUDE_PATTERNS = {' '.join(f'\"{p}\"' for p in exclude_patterns)}\n" if exclude_patterns else ""
+    theme_cfg = docs_cfg.get("doxygen_awesome_css", {})
+    dl_dir = ws / "ass" / "download"
+    doxy_ver = theme_cfg.get("version", "2.5.0")
+    doxy_theme_dir = dl_dir / f"doxygen-awesome-css-v{doxy_ver}"
+    awesome_css = doxy_theme_dir / "doxygen-awesome.css"
+    sidebar_css = doxy_theme_dir / "doxygen-awesome-sidebar-only.css"
+    if theme_cfg.get("download_url") and not (awesome_css.is_file() and sidebar_css.is_file()):
+        archive = dl_dir / f"doxygen-awesome-css-v{doxy_ver}.tar.gz"
+        download_file(theme_cfg["download_url"], archive, sha256=theme_cfg.get("sha256", ""))
+        extract_archive(archive, doxy_theme_dir, strip_root=True)
+    extra_stylesheets = [str(p) for p in (awesome_css, sidebar_css) if p.is_file()]
+    theme_lines = (
+        "GENERATE_TREEVIEW = YES\n"
+        "DISABLE_INDEX = NO\n"
+        "FULL_SIDEBAR = NO\n"
+        "HTML_COLORSTYLE = LIGHT\n"
+    )
+    if extra_stylesheets:
+        theme_lines += f"HTML_EXTRA_STYLESHEET = {' '.join(f'\"{p}\"' for p in extra_stylesheets)}\n"
+    target = context.options.project
+    specs: list[tuple[str, str, Path, list[Path]]] = [
+        ("sdk", "ASS Public SDK API", ws / "ass-sdk" / "docs" / "api",
+         [ws / "ass-sdk" / "include", ws / "ass-desktop" / "include", ws / "ass-sdl" / "forksdl" / "include"]),
+        ("desktop", "ASS Desktop Internal API", ws / "ass-desktop" / "docs" / "api",
+         [ws / "ass-desktop" / "src"]),
+        ("tx", "ASS TX Internal API", ws / "ass-tx" / "docs" / "api",
+         [ws / "ass-tx" / "src", ws / "ass-tx" / "platform"]),
+    ]
+    sdk_tag = ws / "ass-sdk" / "docs" / "api" / "ass-sdk.tag"
+    from .file_classes import collect_excluded_files, load_class_patterns
+    for name, title, out_dir, inputs in specs:
+        if target not in ("all", name):
+            continue
+        existing = [str(p) for p in inputs if p.is_dir()]
+        excluded_files: list[str] = []
+        for inp in inputs:
+            if not inp.is_dir():
+                continue
+            proj_dir = ws / inp.relative_to(ws).parts[0]
+            pats = load_class_patterns(ws, proj_dir, {"third_party", "generated"})
+            excluded_files.extend(str(f) for f in collect_excluded_files(inp, pats, base_dir=proj_dir))
+        per_target_exclude = f"EXCLUDE = {' '.join(f'\"{p}\"' for p in excluded_files)}\n" if excluded_files else ""
+        if not existing:
+            continue
+        mainpage = out_dir.parent / "index.md"
+        mainpage_lines = ""
+        if mainpage.is_file():
+            existing.append(str(mainpage))
+            mainpage_lines = f"USE_MDFILE_AS_MAINPAGE = \"{mainpage}\"\n"
+        tag_lines = ""
+        if name == "sdk":
+            tag_lines = f"GENERATE_TAGFILE = \"{sdk_tag}\"\n"
+        elif sdk_tag.is_file():
+            tag_lines = f"TAGFILES = \"{sdk_tag}=../../../ass-sdk/docs/api/html\"\n"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        doxyfile = (
+            f"PROJECT_NAME = \"{title}\"\n"
+            f"OUTPUT_DIRECTORY = \"{out_dir}\"\n"
+            f"INPUT = {' '.join(f'\"{p}\"' for p in existing)}\n"
+            f"{mainpage_lines}"
+            f"{tag_lines}"
+            "RECURSIVE = YES\n"
+            "FILE_PATTERNS = *.h *.hpp *.c *.cpp\n"
+            "EXTRACT_ALL = YES\n"
+            "EXTRACT_STATIC = YES\n"
+            f"{exclude_line}"
+            f"{per_target_exclude}"
+            "GENERATE_HTML = YES\n"
+            f"{theme_lines}"
+            "GENERATE_LATEX = NO\n"
+            "QUIET = YES\n"
+            "ALIASES += \"thread=\\par Threading:\" \"ownership=\\par Ownership:\" \"threadsafety=\\par Thread Safety:\"\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".Doxyfile", delete=False, encoding="utf-8") as tf:
+            tf.write(doxyfile)
+            cfg_path = Path(tf.name)
+        try:
+            run_cmd(ws / "ass", [doxygen_bin, str(cfg_path)])
+            logger.info(f"[docs] Generated {title} -> {out_dir / 'html' / 'index.html'}")
+        finally:
+            cfg_path.unlink(missing_ok=True)
+
+
+def do_package(context: AppContext) -> None:
+    """Build native distro packages (e.g. .deb) into artifacts/<distro>[-<version>]/."""
+    #TODO implement packaging
+    logger.warning("Not yet implemented")
+
+
+def do_qa(context: AppContext) -> None:
+    """Run quality assurance checks (SBOM, SPDX, SLOC count)."""
+    opts = context.options
+    run_all = not any((getattr(opts, "sbom", False), getattr(opts, "spdx", None), getattr(opts, "sloccount", False)))
+
+    if run_all or getattr(opts, "sbom", False) or getattr(opts, "spdx", None):
+        from ..quality.sbom import collect_sbom, print_sbom_summary, write_spdx
+
+        sbom = collect_sbom(context)
+        if run_all or getattr(opts, "sbom", False):
+            print_sbom_summary(sbom)
+        spdx_arg = getattr(opts, "spdx", None)
+        if spdx_arg:
+            spdx_path = Path(spdx_arg)
+            if not spdx_path.is_absolute():
+                spdx_path = context.paths.workspace_dir / spdx_path
+            write_spdx(sbom, spdx_path)
+            print(f"[ass] SPDX 3.0.1 SBOM written: {spdx_path}")
+
+    if run_all or getattr(opts, "sloccount", False):
+        from ..quality.sloccount import run_sloccount
+
+        rc = run_sloccount(context)
+        if rc != 0:
+            sys.exit(rc)
+
+
 def do_lint(context: AppContext) -> None:
     opts = context.options
+    if getattr(opts, "abi", False):
+        ws = context.paths.workspace_dir
+        sdk_inc = ws / "ass-sdk" / "include"
+        sdk_stub = ws / "ass-sdk" / "stub"
+        headers = sorted(sdk_inc.glob("*.h")) if sdk_inc.is_dir() else []
+        defs = sorted(sdk_stub.glob("*.def")) if sdk_stub.is_dir() else []
+        print(f"[ass] ABI inventory: {len(headers)} public header(s), {len(defs)} .def export file(s)")
+        return
     if getattr(opts, "install_hooks", False):
         ass_manage = context.paths.workspace_dir / "ass" / "manage.py"
         repos = [context.paths.workspace_dir / "ass"] + [
@@ -112,14 +252,14 @@ def do_lint(context: AppContext) -> None:
             proj_arg = "ass" if repo.name == "ass" else repo.name.removeprefix("ass-")
             hook_path = hooks_dir / "pre-commit"
             hook_path.write_text(
-                f"#!/usr/bin/env bash\nset -euo pipefail\nexec python3 {ass_manage} lint {proj_arg} --licenses --vulture\n",
+                f"#!/usr/bin/env bash\nset -euo pipefail\nexec python3 {ass_manage} lint {proj_arg} --licenses --vulture --clang-format --staged\n",
                 encoding="utf-8",
             )
             hook_path.chmod(0o755)
             logger.info(f"[lint] Installed pre-commit hook -> {hook_path}")
         return
 
-    run_all = not any((opts.cppcheck, opts.clang_tidy, opts.clang_format, opts.dead_code, opts.vulture, opts.licenses))
+    run_all = not any((opts.cppcheck, opts.clang_tidy, opts.clang_format, opts.vulture, opts.licenses))
     target = opts.project
     ass_dir = context.paths.workspace_dir / "ass"
     target_dirs = (
@@ -151,7 +291,7 @@ def do_lint(context: AppContext) -> None:
                 if cc_json.is_file():
                     c_files = [str(p) for p in (d / "src").rglob("*.c")] if (d / "src").is_dir() else []
                     if c_files:
-                        run_cmd(d, ["clang-tidy", "-p", str(cc_json.parent), *c_files])
+                        run_cmd(d, ["clang-tidy", "--quiet", "-p", str(cc_json.parent), *c_files])
         elif opts.clang_tidy:
             raise FileNotFoundError("clang-tidy not found in PATH")
         else:
@@ -162,13 +302,25 @@ def do_lint(context: AppContext) -> None:
             for d in target_dirs:
                 if not opts.clang_format and not (d / ".clang-format").is_file():
                     continue
-                c_files = [
-                    str(p)
-                    for sub in ("src", "include", "platform", "mods")
-                    if (d / sub).is_dir()
-                    for p in (d / sub).rglob("*")
-                    if p.suffix.lower() in (".c", ".h", ".cpp", ".hpp")
-                ]
+                if getattr(opts, "staged", False) and (d / ".git").exists():
+                    res = subprocess.run(
+                        ["git", "-C", str(d), "diff", "--cached", "--name-only", "--diff-filter=ACM", "-z"],
+                        capture_output=True,
+                        check=True,
+                    )
+                    c_files = [
+                        str(d / rel)
+                        for rel in res.stdout.decode("utf-8", errors="replace").split("\0")
+                        if rel and Path(rel).suffix.lower() in (".c", ".h", ".cpp", ".hpp") and (d / rel).is_file()
+                    ]
+                else:
+                    c_files = [
+                        str(p)
+                        for sub in ("src", "include", "platform", "mods")
+                        if (d / sub).is_dir()
+                        for p in (d / sub).rglob("*")
+                        if p.suffix.lower() in (".c", ".h", ".cpp", ".hpp")
+                    ]
                 if c_files:
                     run_cmd(d, ["clang-format", "--dry-run", "--Werror", *c_files])
         elif opts.clang_format:
@@ -182,45 +334,17 @@ def do_lint(context: AppContext) -> None:
             if (ass_dir / "manage.py").is_file() and (target == "all" or target == "ass"):
                 py_targets += [str(ass_dir / "manage.py"), str(ass_dir / "remote.py")]
             if py_targets:
-                run_cmd(ass_dir, ["vulture", *py_targets])
+                run_cmd(ass_dir, ["vulture", "--ignore-names", "do_doctor,do_configure,do_make,do_test,do_install", *py_targets])
         elif opts.vulture:
             raise FileNotFoundError("vulture not found in PATH")
         else:
             logger.warning("[lint] vulture not found; skipping.")
 
-    if getattr(opts, "dead_code", False):
-        if context.host.sys_platform != "linux":
-            raise RuntimeError("--dead-code is only supported on Linux")
-        import os
-        import tempfile
-        from .build_helpers import resolve_dep_dir
-        env = os.environ.copy()
-        pc_paths: list[str] = []
-        for dep in ("sdl", "sdk", "ffmpeg"):
-            dep_dir = resolve_dep_dir(context, dep)
-            if dep_dir:
-                for sub in ("lib/pkgconfig", "lib64/pkgconfig"):
-                    pc = dep_dir / sub
-                    if pc.is_dir():
-                        pc_paths.append(str(pc))
-        if pc_paths:
-            prev = env.get("PKG_CONFIG_PATH", "")
-            env["PKG_CONFIG_PATH"] = os.pathsep.join([*pc_paths, *([prev] if prev else [])])
-        for d in target_dirs:
-            if not (d / "meson.build").is_file():
-                continue
-            with tempfile.TemporaryDirectory() as tmp_bld:
-                run_cmd(d, [
-                    "meson", "setup", tmp_bld,
-                    "-Dc_args=-ffunction-sections -fdata-sections",
-                    "-Dcpp_args=-ffunction-sections -fdata-sections",
-                    "-Dc_link_args=-Wl,--gc-sections,--print-gc-sections",
-                    "-Dcpp_link_args=-Wl,--gc-sections,--print-gc-sections",
-                ], env=env)
-                run_cmd(d, ["ninja", "-C", tmp_bld], env=env)
-
     if run_all or opts.licenses:
-        run_cmd(ass_dir, [sys.executable, str(ass_dir / "scripts" / "add_license_header.py"), "--check-only", *(str(d) for d in target_dirs)])
+        from ..quality.license_headers import check_license_headers
+        rc = check_license_headers(target_dirs, check_only=True)
+        if rc != 0:
+            sys.exit(rc)
 
 
 def do_codesign(context: AppContext) -> None:
@@ -249,11 +373,32 @@ def do_doctor(context: AppContext) -> None:
             missing += 1
             logger.error(f"[ass] {req} not found in PATH")
 
+    if getattr(context.options, "dev", False):
+        if context.host.sys_platform != "linux":
+            logger.warning("[ass] --dev checks are currently only targeted at Linux.")
+        else:
+            for dev_tool in ("doxygen", "clang-tidy", "clang-format", "cppcheck", "shellcheck", "ruff"):
+                tpath = shutil.which(dev_tool)
+                if tpath:
+                    logger.info(f"[ass] [dev] {dev_tool} found: {tpath}")
+                else:
+                    missing += 1
+                    logger.error(f"[ass] [dev] {dev_tool} not found in PATH")
+
     if missing > 0:
         logger.error(f"[ass] {missing} missing prerequisite(s).")
         sys.exit(2)
 
     dispatch_to_projects(context, "doctor", build_only=False, allow_missing_dirs=True)
+
+
+def _ball_os_candidates(context: AppContext, proj: ProjectConfig) -> list[str]:
+    """Return ordered prebuilt os_pretty candidates (first entry is the bundle target)."""
+    if proj.type == "assets":
+        return ["any"]
+    if proj.macos_universal and context.host.sys_platform == "darwin":
+        return ["macos-universal", context.host.pretty]
+    return [context.host.pretty]
 
 
 def do_setup(context: AppContext) -> None:
@@ -268,7 +413,7 @@ def do_setup(context: AppContext) -> None:
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
-        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
 
         # Case 1: Project is already present on disk (local clone or CI actions/checkout).
         # Never touch git unless --sync is explicitly requested.
@@ -289,35 +434,38 @@ def do_setup(context: AppContext) -> None:
                 continue
 
             is_noarch = proj.type == "assets"
-            ball_os = "any" if is_noarch else context.host.pretty
+            os_candidates = _ball_os_candidates(context, proj)
             ext = ".zip" if (is_noarch or context.host.sys_platform == "win32") else ".tar.xz"
             bt_candidates = ["any"] if is_noarch else (
                 [build_type, "RelWithDebInfo"] if build_type != "RelWithDebInfo" else [build_type]
             )
             fetched = False
-            for cand_bt in bt_candidates:
-                ball_rel = proj.ball_pattern.format(
-                    rev=proj.rev,
-                    project=proj.name,
-                    pkg_rev=proj.pkg_rev,
-                    os_pretty=ball_os,
-                    build_type=cand_bt,
-                    kind="portable",
-                )
-                ball_url = f"{proj.ball_base}{ball_rel}{ext}"
-                archive_path = (
-                    context.paths.workspace_dir / "ass" / "download" / ball_url.rsplit("/", 1)[-1]
-                )
-                try:
-                    download_file(ball_url, archive_path)
-                except (subprocess.CalledProcessError, urllib.error.URLError, OSError) as e:
-                    logger.warning(f"[{proj.name}] Failed to download prebuilt archive {ball_url}: {e}")
-                    continue
+            for cand_os in os_candidates:
+                for cand_bt in bt_candidates:
+                    ball_rel = proj.ball_pattern.format(
+                        rev=proj.rev,
+                        project=proj.name,
+                        pkg_rev=proj.pkg_rev,
+                        os_pretty=cand_os,
+                        build_type=cand_bt,
+                        kind="portable",
+                    )
+                    ball_url = f"{proj.ball_base}{ball_rel}{ext}"
+                    archive_path = (
+                        context.paths.workspace_dir / "ass" / "download" / ball_url.rsplit("/", 1)[-1]
+                    )
+                    try:
+                        download_file(ball_url, archive_path)
+                    except (subprocess.CalledProcessError, urllib.error.URLError, OSError) as e:
+                        logger.warning(f"[{proj.name}] Failed to download prebuilt archive {ball_url}: {e}")
+                        continue
 
-                extract_archive(archive_path, prebuilt_proj_dir, strip_root=True)
-                logger.info(f"[{proj.name}] Extracted prebuilt archive into {prebuilt_proj_dir}")
-                fetched = True
-                break
+                    extract_archive(archive_path, prebuilt_proj_dir, strip_root=True)
+                    logger.info(f"[{proj.name}] Extracted prebuilt archive into {prebuilt_proj_dir}")
+                    fetched = True
+                    break
+                if fetched:
+                    break
             if fetched:
                 continue
 
@@ -349,7 +497,7 @@ def do_tree(context: AppContext) -> None:
     for proj in ordered_projects:
         dirname = get_project_dirname(proj.name)
         proj_dir = context.paths.workspace_dir / dirname
-        prebuilt_proj_dir = context.paths.prebuilts_dir / dirname
+        prebuilt_proj_dir = context.paths.prebuilt_dir / dirname
         if proj_dir.is_dir():
             list_like_find(proj_dir)
         elif prebuilt_proj_dir.is_dir():
@@ -404,10 +552,13 @@ def do_bundle(context: AppContext) -> None:
 
         out_dir = context.paths.artifacts_dir / artifact_name
         fmt = getattr(context.options, "format", None) or "tar.xz"
+        from manage_lib.quality.sbom import collect_sbom, write_spdx
+        sbom = collect_sbom(context)
         if fmt == "dir":
             ensure_artifact_destination(out_dir, overwrite=overwrite)
             out_dir.mkdir(parents=True, exist_ok=True)
             copy_dirs_with_excludes(src_dirs, ignore_dirs, out_dir)
+            write_spdx(sbom, out_dir / "SBOM.spdx.json", doc_name=artifact_name)
             print(f"ARTIFACT={artifact_name}")
         else:
             ext = ".tar.xz" if fmt == "tar.xz" else ".zip"
@@ -417,6 +568,7 @@ def do_bundle(context: AppContext) -> None:
             ensure_artifact_destination(out_dir, overwrite=overwrite)
             out_dir.mkdir(parents=True, exist_ok=True)
             copy_dirs_with_excludes(src_dirs, ignore_dirs, out_dir)
+            write_spdx(sbom, out_dir / "SBOM.spdx.json", doc_name=artifact_name)
             if fmt == "tar.xz":
                 create_tar_xz_archive(out_dir, out_archive, ignore_dirs=ignore_dirs)
             else:
@@ -433,7 +585,11 @@ def do_bundle(context: AppContext) -> None:
         logger.warning(f"[{ref_proj.name}] Project is marked distributable=false in manifest; skipping bundle.")
         return
 
+    from manage_lib.quality.sbom import collect_sbom, write_spdx
+    sbom = collect_sbom(context)
     ran_hook = dispatch_to_projects(context, "bundle", build_only=True)
+    if ran_hook:
+        write_spdx(sbom, context.paths.artifacts_dir / f"{ref_proj.name}.spdx.json", doc_name=ref_proj.name)
     if not ran_hook:
         install_src = get_project_install_dir(context, ref_proj.name)
         if not install_src.is_dir():
@@ -445,7 +601,7 @@ def do_bundle(context: AppContext) -> None:
         ref_dir = context.paths.workspace_dir / get_project_dirname(ref_proj.name)
         effective_rev = git_exact_tag(ref_dir) or ref_proj.rev
         is_noarch = ref_proj.type == "assets"
-        ball_os = "any" if is_noarch else context.host.pretty
+        ball_os = _ball_os_candidates(context, ref_proj)[0]
         ball_bt = "any" if is_noarch else build_type
         artifact_name = format_ball_filename(ref_proj, ball_os, ball_bt, dist, rev_override=effective_rev)
         out_dir = context.paths.artifacts_dir / artifact_name
@@ -454,6 +610,7 @@ def do_bundle(context: AppContext) -> None:
         if fmt == "dir":
             ensure_artifact_destination(out_dir, overwrite=overwrite)
             shutil.copytree(install_src, out_dir, symlinks=True)
+            write_spdx(sbom, out_dir / "SBOM.spdx.json", doc_name=artifact_name)
             print(f"ARTIFACT={artifact_name}")
         else:
             ext = ".tar.xz" if fmt == "tar.xz" else ".zip"
@@ -462,6 +619,7 @@ def do_bundle(context: AppContext) -> None:
             ensure_artifact_destination(out_archive, overwrite=overwrite)
             ensure_artifact_destination(out_dir, overwrite=overwrite)
             shutil.copytree(install_src, out_dir, symlinks=True)
+            write_spdx(sbom, out_dir / "SBOM.spdx.json", doc_name=artifact_name)
             if fmt == "tar.xz":
                 create_tar_xz_archive(out_dir, out_archive, ignore_dirs=ignore_dirs)
             else:

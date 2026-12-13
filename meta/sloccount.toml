@@ -1,0 +1,32 @@
+# Exclusions for `./manage.py sloccount`
+# Directories, file globs, and exact filenames excluded from line counting.
+
+excluded_dirs = [
+    ".git",
+    "__pycache__",
+    "build",
+    "build-lin",
+    "build-mac",
+    "build-win",
+    "build-steamrt4",
+    "third_party",
+    "external",
+    "forksdl",
+    "download",
+    "artifacts",
+    "prebuilt",
+    "install",
+    "docs/api",
+]
+
+excluded_filenames = [
+    "version.h",
+    "flecs.h",
+    "dcimgui.h",
+    "FSDL_gpu.h",
+    "ass_icons_font.h",
+]
+
+excluded_globs = [
+    "*.spdx.json",
+]

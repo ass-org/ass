@@ -2,27 +2,89 @@
 
 This guide covers setting up local and remote/containerized build & test environments for **ASS (Advanced Streaming Software)** using `./manage.py` and `./remote.py`.
 
-## Local Workspace
+Prerequisite: read [BUILDING.md](../../BUILDING.md), get an `ass-shell` (`ass-shell.sh` / `.command` / `.cmd`) working on your system and use it for the rest of this documentation: it gives `<tab>` completion to `ass/manage.py` and `ass/remote.py`.
 
-Clone the main orchestration repository (`ass`) and run `manage.py` from `ass/`:
+## Local Workspace (`manage.py`)
 
 ```bash
-cd ass
-./manage.py doctor desktop
-./manage.py setup desktop
-./manage.py build desktop
-./manage.py test desktop          # --valgrind (Linux) or --functional
-./manage.py install desktop
-./manage.py bundle desktop
-./manage.py verify desktop        # setup -> build -> test -> install -> bundle (--clean optional)
+ass/manage.py doctor desktop
+ass/manage.py setup desktop
+ass/manage.py build desktop
+ass/manage.py test desktop          # --valgrind (Linux) or --functional
+ass/manage.py install desktop
+ass/manage.py bundle desktop
+```
+
+Or all in one command for setup, build, test, install, bundle:
+```bash
+ass/manage.py verify desktop # --clean optional
 ```
 
 ### Distribution Modes (`--dist`)
-- `portable` (default): self-contained portable bundle with local dependencies/prebuilts.
-- `installer`: platform installer artifacts.
-- `distro`: system-integrated FHS layout (`/usr/bin`, `/usr/share/ass/...`) using system libraries (`--from-source` / offline-friendly).
+See [BUILDING.md, Distribution Modes](../../BUILDING.md#3-distribution-modes---dist): `portable` (default), `installer`, `distro`.
 
-## Multi-OS and Container Orchestration (`remote.py`)
+### Static Analysis, Formatting & Dead Code (`ass/manage.py lint`)
+Optional tools on Debian/Ubuntu (`sudo apt install cppcheck clang-tidy clang-format vulture`):
+```bash
+ass/manage.py lint desktop [--cppcheck] [--clang-tidy] [--clang-format] [--vulture] [--licenses]
+ass/manage.py lint --install-hooks   # install git pre-commit hooks across all workspace repos
+```
+
+### Quality Assurance Reports (`ass/manage.py qa`)
+SBOM inventory, SPDX export and source line counts (`sloccount`, with exclusions from `ass/meta/sloccount.toml`: `third_party`, generated headers, build/download dirs):
+```bash
+ass/manage.py qa all                          # --sbom and --sloccount (default)
+ass/manage.py qa desktop --sloccount [--details]
+ass/manage.py qa all --spdx [artifacts/SBOM.spdx.json]
+```
+
+### Native Linux Packages (`ass/manage.py package`)
+Builds distro packages from the templates in `ass/packaging/linux/` into `artifacts/<distro>[-<version>]/` (outside `ass/`):
+```bash
+ass/manage.py package all --debian --distro-version=trixie
+ass/manage.py package assets --debian
+```
+TODO: not yet implemented.
+
+### API Documentation (`ass/manage.py docs`)
+```bash
+ass/manage.py docs [all|sdk|desktop|tx]       # needs doxygen
+```
+
+## Instructions for native OS VMs
+
+### macOS VM (libvirt)
+
+For local macOS testing via libvirt/QEMU, see the reference domain XML in:
+- `docs/files/macos-vm/ass-macos14.xml`
+
+And take a look at https://github.com/kholia/osx-kvm
+
+### Windows VM
+TODO
+
+### GNU/Linux Debian 13 VM
+TODO
+
+### Developer Prerequisites
+
+For linting (`manage.py lint`) and API documentation (`manage.py docs`):
+
+```bash
+sudo apt install clang-tidy clang-format cppcheck doxygen shellcheck sloccount pipx
+pipx install ruff
+```
+
+Verify all developer tools are available in `PATH`:
+
+```bash
+python3 ass/manage.py doctor --dev --skip-build-checks
+```
+
+## Instructions for native containers
+TODO
+
+## Multi-OS & Container Orchestration (`remote.py`)
 
 `ass/remote.py` orchestrates builds, tests, and packaging across both **SSH hosts** and **local containers** (`distrobox` / `podman`), configured in `ass/meta/remote.toml` (copied from `ass/meta/remote.example.toml`).
 
@@ -30,23 +92,17 @@ cd ass
 - `transport = "ssh"` (default): one-way sync (`rsync` on Linux/macOS, symlink-free `tar`-over-SSH on Windows) + remote execution.
 - `transport = "distrobox"` / `transport = "podman"`: executes commands inside a local container (`distrobox enter <container>` or `podman exec <container>`). If `workspace` matches the local workspace, sync is skipped automatically.
 
-See `meta/remote.example.toml` to create your `meta/remote.toml` then run verification or commands on any target:
+Run verification or commands on any target:
 
 ```bash
-./remote.py sync steamrt4 [--only-projects ...]
-./remote.py verify steamrt4
-./remote.py doctor fedora desktop --dist=distro
-./remote.py doctor ass-w10 desktop --dist=distro
-./remote.py setup debian13 desktop --dist=distro
+ass/remote.py steamrt4 sync [<project> ...] [--exclude-projects ...]   # no project: host's sync_projects default; 'all': everything
+ass/remote.py steamrt4 verify
+ass/remote.py fedora doctor desktop --dist=distro
+ass/remote.py ass-macos26 verify
+ass/remote.py ass-w10 verify
+ass/remote.py ass-d13 qa all
+ass/remote.py ass-d13 package all --debian
 ```
 
-## Native Linux Packaging (`ass-packaging/linux/`)
+Note: `sync` only sends the projects you name (plus `ass`). List the dependencies of what you build (for example `sync sdk mod-projectm`), or use the default list of `meta/remote.toml`.
 
-- **Debian 13 (Trixie)**: `ass-packaging/linux/ass/package-from-source.sh <version>` (plus `ass-assets` and `sdl3-shadercross`).
-- **Fedora**: upcoming under `ass-packaging/linux/fedora/`.
-
-## macOS VM (libvirt)
-
-For linux-hosted local macOS VM via libvirt/QEMU:
-- take a look at https://github.com/kholia/osx-kvm
-- use the reference domain XML in `docs/files/macos-vm/ass-macos14.xml`

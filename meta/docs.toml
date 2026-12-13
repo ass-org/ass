@@ -1,0 +1,11 @@
+# Doxygen documentation exclusions (applied to all `manage.py docs` targets)
+exclude_patterns = [
+    "*/third_party/*",
+]
+
+[doxygen_awesome_css]
+version = "2.5.0"
+license = "MIT"
+project_home = "https://github.com/jothepro/doxygen-awesome-css"
+download_url = "https://ass-project.org/mirror/tools/doxygen-awesome-css-v2.5.0.tar.gz"
+sha256 = "959b6e9369a0f5c7c0a9beba34b18a02bc5e788e68f6733975908f133a784dd5"

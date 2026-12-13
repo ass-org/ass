@@ -16,7 +16,7 @@
 
 from pathlib import Path
 import tomllib
-from .model import DepKind, Dependency, ProjectConfig, Manifest
+from ..core.model import DepKind, Dependency, ProjectConfig, Manifest
 
 def _parse_dependencies(raw_deps: list[str | dict]) -> list[Dependency]:
     deps: list[Dependency] = []
@@ -86,6 +86,7 @@ def load_manifest(manifest_dir: Path) -> Manifest:
             type=cfg.get("type", ""),
             rev=cfg.get("rev", "main"),
             distributable=bool(cfg.get("distributable", True)),
+            macos_universal=bool(cfg.get("macos_universal", False)),
             depends_on=_parse_dependencies(cfg.get("depends_on", [])),
         )
         for name, cfg in data.get("projects", {}).items()

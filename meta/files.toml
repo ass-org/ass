@@ -1,0 +1,12 @@
+# Global file classification patterns (relative to each project root).
+# Prefix a pattern with '!' to re-include files matched by an earlier pattern.
+
+[classes]
+third_party = [
+    "third_party/**",
+]
+generated = [
+    "build*/**",
+    "download/**",
+    "meta/version.h",
+]

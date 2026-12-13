@@ -116,10 +116,6 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
                     link_lines.append(f"      <SubSystem>{subsystem_cfg[cfg_name]}</SubSystem>")
                 elif tgt["kind"] == "exe":
                     link_lines.append("      <SubSystem>Console</SubSystem>")
-                if cfg_name == "Debug":
-                    link_lines.append(
-                        "      <IgnoreSpecificDefaultLibraries>MSVCRT;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>"
-                    )
                 elif isinstance(subsystem_cfg, str):
                     link_lines.append(f"      <SubSystem>{subsystem_cfg}</SubSystem>")
 
