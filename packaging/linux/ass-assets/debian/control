@@ -4,7 +4,7 @@ Priority: optional
 Maintainer: ludolpif <ludolpif@ass-project.org>
 Build-Depends: debhelper-compat (= 13)
 Standards-Version: 4.7.0
-Homepage: https://github.com/ass-project/ass
+Homepage: https://ass-project.org
 Rules-Requires-Root: no
 
 Package: ass-assets

@@ -14,7 +14,7 @@ Build-Depends:
  glslang-tools,
  python3
 Standards-Version: 4.7.0
-Homepage: https://github.com/ass-project/ass
+Homepage: https://ass-project.org
 Vcs-Git: https://salsa.debian.org/multimedia-team/ass.git
 Vcs-Browser: https://salsa.debian.org/multimedia-team/ass
 Rules-Requires-Root: no
