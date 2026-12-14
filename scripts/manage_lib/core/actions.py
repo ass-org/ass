@@ -220,7 +220,7 @@ def do_docs(context: AppContext) -> None:
             encoding="utf-8",
         )
         if target == "all":
-            artifact_name = f"ass-docs-{rev}.zip"
+            artifact_name = f"ass-{rev}-docs.zip"
             out_zip = context.paths.artifacts_dir / artifact_name
             ensure_artifact_destination(out_zip, overwrite=True)
             create_zip_archive(docs_root, out_zip)
