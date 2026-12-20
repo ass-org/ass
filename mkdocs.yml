@@ -43,6 +43,9 @@ markdown_extensions:
   - toc:
       permalink: true
 
+extra_css:
+  - assets/css/mermaid.css
+
 extra_javascript:
   - https://ass-project.org/mirror/js/mermaid-13.0.0.min.js
   - assets/js/mermaid-init.js

@@ -145,7 +145,7 @@ In OBS Studio, many shaders and APIs exist in two variants (`Draw` vs `DrawLinea
 ## Current ASS Pipeline Summary
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph SRC["Incoming Sources"]
         S_IMG["Disk Images (PNG/WebP/GIF)\nSDL_image -> RGBA32 (premultiplied on load)"]
         S_YUV["UVC Capture / Video\nNV12 (R8+R8G8) | YUY2 | P010 (R16+R16G16)\nBT.601 / BT.709 / BT.2020 (Limited/Full)"]

@@ -7,7 +7,7 @@ Heavy or runtime-sensitive mods isolate third-party C++ runtimes (Chromium/CEF, 
 `ass-mod-browser-source` splits browser rendering across two OS processes so Chromium/CEF crashes, memory spikes, and C++ runtime dependencies remain strictly isolated from `ass`:
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph ASS["ass (Host Process - Pure C11 + ForkSDL GPU)"]
         ECS["Flecs ECS (BrowserSourceSettings)"]
         MOD["mod_browser_source (.so/.dll/.dylib)"]
@@ -76,7 +76,7 @@ sequenceDiagram
 `ass-mod-projectm` isolates **libprojectM v4** and its **OpenGL 3.3 Core** context inside a singleton helper daemon (`ass-projectm-host`), so `ass` never loads OpenGL drivers or `libprojectM-4` into its own address space:
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph ASS["ass (Host Process - Pure C11, Zero OpenGL / Zero libprojectM)"]
         PROF["ass.profile.mods.mod_projectm\n(ProjectMSettings in profile.json)"]
         SETUP["Setup -> Mods (Fixed Panel)\nPreset Browser & Profile Options"]
