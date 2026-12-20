@@ -22,7 +22,7 @@ Remaining blockers for a pure 100% from-source official Debian package are:
   - `ass-tx` / `ass-tx-ui` (companion daemon + FFmpeg LGPL)
   - Optional external mods (`ass-mod-projectm`, `ass-mod-browser-source`, `ass-mod-shader-hotreload`)
 - **Recent system package versions required**:
-  - `libsdl3-dev` (>= 3.4), `libsdl3-image-dev` (>= 3.4), `libpipewire-0.3-dev`, `libfreetype-dev`, `libvulkan-dev`.
+  - `libsdl3-dev` (>= 3.4), `libsdl3-image-dev` (>= 3.4), `libpipewire-0.3-dev`, `libfreetype-dev`, `libharfbuzz-dev`, `libfribidi-dev`, `libvulkan-dev`.
 
 ## Path toward a Debian Salsa source package
 

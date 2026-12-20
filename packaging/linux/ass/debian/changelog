@@ -1,3 +1,9 @@
+ass (0.5.3-1) unstable; urgency=medium
+
+  * New upstream release.
+
+ -- ludolpif <ludolpif@ass-project.org>  Sun, 13 Dec 2026 17:41:00 +0100
+
 ass (0.5.2-1) unstable; urgency=medium
 
   * Initial Debian packaging for ass.

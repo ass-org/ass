@@ -1,2 +1,2 @@
 version=4
-https://ass-project.org/pub/dist/v([\d.]+)/ ass-assets-v@ANY_VERSION@-1-any-any-portable\.zip
+https://ass-project.org/pub/dist/v([\d.]+)/ ass-assets-v@ANY_VERSION@-\d+\.zip
