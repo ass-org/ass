@@ -1,0 +1,186 @@
+# General Architecture
+
+This page explains the architecture specified in [ADR Index](../specs/architecture/adr-index.md) and [DSO and ABI Contracts](../specs/architecture/dso-and-abi-contracts.md).
+
+## Multi-Mode Path Resolution
+
+All binaries except mods are always in the same `<ExecutableFolder>`.
+
+We target Windows 10+, MacOS 15+, various Linux distro, SteamOS and even USB sticks, that do have divergent needs and best pratices for paths.
+
+- **Portable Mode**: Isolates `assets/`, `mods/`, `config/`... under `<ExecutableFolder>/data/`.
+- **System FHS Mode**: Separates read-only system data from user-writable state via `SDL_GetPrefPath` conforming to each OS best-pratices (Filesystem Hierarchy Standard).
+- **Workspace Uninstalled Fallback**: is portable mode for devs, right after build from their IDE.
+
+Portable mode is triggered by any of:
+
+- `ass.tag` file present `<ExecutableFolder>`, containing one word: `portable`
+- environment variable `ASS_PORTABLE=1`
+- cmdline argument `--portable`
+
+## Process and Topology
+
+### Core processes
+
+- [ass-launcher](#ass-launcher): Root supervisor, also routes unified logs and spawns verified mod hosts.
+- [ass-broker](#ass-broker): Isolated secret and platform API vault daemon.
+- [ass-companion-ui](#ass-companion-ui): Password prompting and recovery rescue UI
+- [ass-desktop](#ass-desktop): Main studio application hosting the compositor, ECS world, UI, and mods.
+    - `libass-engine`: Pure C11 moddable engine and video compositor library.
+    - `libass-ui`: C++17 UI library owning the Dear ImGui core UI (`zero libstdc++`).
+    - `libforksdl`: cross-OS texture sharing and timestamp queries (from `SDL_GPU`).
+    - `mod_something`: Native code plugins (aka `mods`) to extend ass-desktop.
+- [ass-tx](#ass-tx): Headless encoder and audio mixer handling live streaming and local recording.
+    - `libav`: hardware video/audio encoding and container/protocol muxing.
+    - `libforksdl`: here to import zero-copy GPU frames from `ass-desktop`.
+
+### Mods processes
+
+Mods can have a separated process producing video frames for example:
+
+- [ass-browser-host](#ass-browser-host): Out-of-process Chromium Embedded Framework daemon.
+- [ass-projectm-host](#ass-projectm-host): OpenGL WinAmp Milkdrop clone daemon for `ass-mod-projectm`.
+
+They publish rendered frames back to `ass-desktop` over a 4-slot exportable GPU ring (Linux Vulkan DMA-BUF, Windows D3D11/D3D12 Shared `HANDLE`, macOS Metal `IOSurface`). They may produce sound that should be directly routed to `ass-tx`.
+
+It it advised to do so in two cases:
+
+- when it helps to not bloat `ass-desktop` or mix DSO versions or get multiple graphic contexts in the same process
+- when it allows to not infringe AGPLv3 ASS software licence (mods DSO loaded from `ass-desktop` must comply licence)
+
+### Dynamic Shared Objects
+
+A **DSO** is a dynamically loaded chunk of compiled code, shipped as a library (`.so` on Linux, `.dll` on Windows, `.dylib` on macOS).
+
+Loading is done either:
+
+- by the OS for load-time dynamic linking (OS read the program's metadata and resolves)
+- by the program at run-time (here with [SDL_LoadObject](https://wiki.libsdl.org/SDL3/SDL_LoadObject)) for mods or libav version tolerance
+
+
+- `libass-engine`: owns and expose API to the Flecs ECS runtime, SDL3-based video compositor, HLSL sources and filters, pacer, and mod loader.
+- `libass-ui`: owns Dear ImGui core desktop UI, `scene_editor`, and projectors. Exposes pure C `dcimgui` Dear Bindings for mod's UI integration.
+
+
+## ass-launcher
+
+Links zero GPU, ImGui, FFmpeg, or Flecs libraries. Spawns process that manipulates secrets first with anonymous inherited channels (`socketpair` / `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), spawns `ass-desktop` last without secret handles, and handles `SPAWN_MOD_HOST` with SHA-256 verification.
+
+## ass-broker
+
+Holds OAuth tokens, stream keys, and encrypted vault material (`PR_SET_DUMPABLE=0` on Linux, Hardened Runtime without `get-task-allow` on macOS), communicating exclusively over inherited channels.
+
+## ass-companion-ui
+
+Shows dialog to user when a prompt is needed or when `ass-tx` see an unexpected `ass-desktop` disconnect while have active outputs (streams or records).
+
+## ass-desktop
+
+- Main studio desktop application that runs on SDL3
+    - using `SDL_MAIN_USE_CALLBACKS` (`SDL_AppInit`, `SDL_AppEvent`, `SDL_AppIterate`, `SDL_AppQuit`)
+- Native-code mods built against `ass-sdk` are loaded by `ass-desktop`
+    - loaded from shadow copies to allow hot-reloading even on Windows
+- Implements the core UI in C++17 without using any libstdc++ types or features
+    - Embedded Dear ImGui v1.93.0-docking
+- Does all video compositing with a rendering engine in C (`-std=gnu11`)
+    - `SDL_GPU` multi-backend rendering pipeline loading build-time precompiled native shaders
+    - live HLSL hot-reload is possible via `ass-mod-shader-hotreload`.
+- Embedded Flecs v4.2.0 ECS (Meta reflection, Units, Metrics, Stats, REST API on port 27750)
+- Built-in RenderDoc In-Application capture API (F11 / timeline / CLI)
+- Manages automated timeline execution (`timeline.c`) and monotonic fixed-grid frame pacing (`pacer.c`)
+
+**Main / UI / Render Thread (`ass_main`)**:
+```text
+SDL_AppInit()
+  ├── ass_ui_register()              # populate AssUiCallbacks seam
+  └── ass_host_init()                # SDL GPU, Flecs world, paths, mod discovery
+
+SDL_AppEvent()
+  └── ass_host_event()               # ImGui + host shortcut/drop dispatch
+
+SDL_AppIterate()
+  └── ass_host_iterate()             # pacer, ecs_progress(), UI callbacks, ass_renderer_iterate_ex()
+
+SDL_AppQuit()
+  └── ass_host_quit()                # mod shutdown, Flecs ecs_fini(), GPU teardown
+```
+
+**Flecs Worker Pool (`ass_ecs_0..N`)**:
+```text
+ass_flecs_thread_entry()
+  └── flecs_worker_loop()            # parallel ECS stage execution
+```
+**Async Log Thread (`ass_log`)**:
+```text
+ass_log_worker_thread()
+  └── drain_log_ring_to_sink()       # lock-free ring flush to file/stderr
+```
+**Mod Shadow-Staging Thread (`ass_mod_stage`)**:
+```text
+ass_mod_staging_worker()
+  └── stage_and_hash_mod_copy()      # shadow copy + SHA-256 verification
+```
+**Per-Source Capture Supervisor Threads (`ass_cap_*`)**:
+```text
+capture_supervisor_thread_fn()
+  └── capture_poll_and_publish()     # V4L2/PipeWire/AVFoundation/MF -> source mailbox
+```
+**Screenshot Worker (`ass_png_save`, on demand)**:
+```text
+ren_screenshot_save_worker()
+  └── encode_png_and_write()         # async GPU readback unpremultiply + PNG write
+```
+**Platform Hotkey / Hotplug Threads (`ass_ghk_x11`, `ass_ghk_win32`, `ass_v4l2_plug`)**:
+```text
+x11_hotkey_thread() / win32_hotkey_thread() / v4l2_hotplug_thread_fn()
+  └── poll_os_events_and_queue()     # global hotkeys or device hotplug notifications
+```
+**Interactive Timeline Shell (`ass_tl_shell`, `--interactive` mode only)**:
+```text
+interactive_stdin_thread()
+  └── read_and_enqueue_actions()     # stdin timeline commands
+```
+
+## ass-tx
+
+ass-tx is the headless encoder of our project, receives zero-copy `FSDL_GPUTexture` handles from `ass-desktop`, manage the entire audio workflows and uses ffmpeg libraries to encode contant-framerate (CFR) streams at constant or variable bit-rate (CBR or VBR) with GPU-accelerated backends: NVENC, VA-API, QSV, AMF, MediaFoundation, VideoToolbox.
+
+**Main / Control and Encode Loop**:
+```text
+main()
+  ├── tx_init_subsystems()           # config, FSDL_GPU external import, FFmpeg, IPC server
+  └── tx_main_loop()                 # tx_handle_ipc_messages(), frame pull, avcodec encode/mux
+```
+
+## ass-browser-host
+
+Separate process used in `ass-mod-browser-source`.
+
+**CEF Browser Main Thread (`TID_UI`)**:
+```text
+main()
+  ├── cef_initialize()               # Alloy OSR + GPU ring setup
+  └── cef_run_message_loop()         # OnAcceleratedPaint -> GPU blit -> MSG_FRAME_READY
+```
+**IPC Server Thread (`browser_host_ipc`)**:
+```text
+host_ipc_thread_fn()
+  └── ipc_recv_and_dispatch()        # URL/secret/input messages -> CEF TID_UI tasks
+```
+**In-Process Mod Supervisor (`browser_ipc_sup` inside `ass-desktop`)**:
+```text
+browser_supervisor_thread_fn()
+  └── ipc_recv_frame_ready()         # MSG_FRAME_READY -> ass_source_sink_publish_frame()
+```
+
+## ass-projectm-host
+
+Separate process used in `ass-mod-projectm`.
+
+**Main / OpenGL Render and IPC Loop**:
+```text
+main()
+  ├── init_gl_and_projectm()         # OpenGL 3.3 Core context + libprojectM v4 + GPU ring
+  └── host_render_and_ipc_loop()     # PCM/IPC poll, projectM render -> FBO blit -> PM_MSG_FRAME_READY
+```
+

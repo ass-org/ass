@@ -1,0 +1,94 @@
+site_name: ASS Documentation
+site_url: https://ass-project.org/docs/
+site_description: Developer manual, modding guides, and architecture documentation for Advanced Streaming Software (ASS).
+docs_dir: docs
+
+theme:
+  name: material
+  font: false
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - User Manual: user-manual/index.md
+  - Developer Manual:
+      - Building from Source: dev-manual/building-from-source.md
+      - General Architecture: dev-manual/architecture.md
+      - Diagnostics and Testing: dev-manual/diagnostics.md
+      - Environment Setup:
+          - Overview: dev-manual/environment_setup/README.md
+          - Containers: dev-manual/environment_setup/containers.md
+          - KVM Host Setup: dev-manual/environment_setup/host_kvm.md
+          - Linux VM: dev-manual/environment_setup/vm_linux.md
+          - macOS VM: dev-manual/environment_setup/vm_macos.md
+          - macOS Real Hardware: dev-manual/environment_setup/real_hardware_macos.md
+          - Windows VM: dev-manual/environment_setup/vm_windows.md
+      - Modding:
+          - Overview: dev-manual/modding/README.md
+          - SDK Architecture: dev-manual/modding/sdk-architecture.md
+          - Isolated Mods Architecture: dev-manual/modding/isolated-mods-architecture.md
+          - Alpha and Color Pipeline: dev-manual/modding/alpha-and-color-pipeline.md
+          - UI, ImGui, i18n and ECS: dev-manual/modding/ui-imgui-i18n-and-ecs.md
+  - Procedures:
+      - Overview: procedures/README.md
+      - Validating manage.py and remote.py: procedures/validating-manage-and-remote.md
+      - Making a Release: procedures/making-a-release.md
+  - Specifications:
+      - Overview: specs/README.md
+      - Actors and Values: specs/actors-and-values.md
+      - UX Principles and Journeys: specs/ux-principles-and-journeys.md
+      - Design System: specs/design-system.md
+      - i18n and l10n: specs/i18n-and-l10n.md
+      - Release and Community: specs/release-and-community.md
+      - Roadmap: specs/roadmap.md
+      - Backlog: specs/backlog.md
+      - Gaps and Questions: specs/gaps-and-questions.md
+      - AI Methodology: specs/ai-methodology.md
+      - Architecture:
+          - ADR Index: specs/architecture/adr-index.md
+          - Repository Topology: specs/architecture/repo-topology.md
+          - State Machine: specs/architecture/state-machine.md
+          - Data Model and Project Format: specs/architecture/data-model-and-project-format.md
+          - DSO and ABI Contracts: specs/architecture/dso-and-abi-contracts.md
+          - IPC and SHM Contracts: specs/architecture/ipc-and-shm-contracts.md
+          - Animation and Transition Model: specs/architecture/animation-and-transition-model.md
+          - SDK Completeness Stress Test: specs/architecture/sdk-completeness-stress-test.md
+          - ADR-010 Composable Mod Ecosystem: specs/architecture/adr-010-composable-mod-ecosystem.md
+          - ADR-011 Supervisor Launcher: specs/architecture/adr-011-supervisor-launcher.md
+      - Requirements:
+          - Functional (REQ-FUNC): specs/requirements/functional.md
+          - Technical (REQ-TECH): specs/requirements/technical.md
+          - Security (REQ-SEC): specs/requirements/security.md
+          - Performance (REQ-PERF): specs/requirements/performance.md
+  - API Reference: /docs/api/
