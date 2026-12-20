@@ -1,4 +1,4 @@
-/* Mermaid diagram container & zoom lightbox styling for MkDocs Material. */
+/* Mermaid diagram container, contrast overrides, and zoom lightbox for MkDocs Material. */
 
 .mermaid-wrap {
   position: relative;
@@ -42,6 +42,152 @@
   opacity: 1;
   color: var(--md-accent-fg-color);
   border-color: var(--md-accent-fg-color);
+}
+
+/* Explicit SVG contrast safety overrides (independent of Mermaid internal <style> scoping) */
+[data-md-color-scheme="slate"] .mermaid-wrap svg .actor,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .actor,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .node rect,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .node rect,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .node polygon,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .node polygon,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .node circle,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .node circle {
+  fill: #2d3548 !important;
+  stroke: #7c8cff !important;
+}
+
+[data-md-color-scheme="slate"] .mermaid-wrap svg .cluster rect,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .cluster rect {
+  fill: #232836 !important;
+  stroke: #5b6b8c !important;
+}
+
+[data-md-color-scheme="slate"] .mermaid-wrap svg .note,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .note {
+  fill: #3b3522 !important;
+  stroke: #eab308 !important;
+}
+
+[data-md-color-scheme="slate"] .mermaid-wrap svg .noteText,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .noteText {
+  fill: #fef3c7 !important;
+}
+
+[data-md-color-scheme="slate"] .mermaid-wrap svg text.actor,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg text.actor,
+[data-md-color-scheme="slate"] .mermaid-wrap svg text.actor > tspan,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg text.actor > tspan,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .messageText,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .messageText,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .labelText,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .labelText,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .nodeLabel,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .nodeLabel,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .cluster-label span,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .cluster-label span {
+  fill: #eef2ff !important;
+  color: #eef2ff !important;
+}
+
+[data-md-color-scheme="slate"] .mermaid-wrap svg .actor-line,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .actor-line,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .messageLine0,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .messageLine0,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .messageLine1,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .messageLine1,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .flowchart-link,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .flowchart-link {
+  stroke: #cbd5e1 !important;
+}
+
+[data-md-color-scheme="slate"] .mermaid-wrap svg .edgeLabel,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .edgeLabel,
+[data-md-color-scheme="slate"] .mermaid-wrap svg .edgeLabel span,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .edgeLabel span {
+  color: #eef2ff !important;
+  background-color: #1e2129 !important;
+}
+
+[data-md-color-scheme="slate"] .mermaid-wrap svg .marker,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg .marker,
+[data-md-color-scheme="slate"] .mermaid-wrap svg marker path,
+[data-md-color-scheme="slate"] .mermaid-lightbox-canvas svg marker path {
+  fill: #cbd5e1 !important;
+  stroke: #cbd5e1 !important;
+}
+
+/* Light scheme overrides */
+[data-md-color-scheme="default"] .mermaid-wrap svg .actor,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .actor,
+[data-md-color-scheme="default"] .mermaid-wrap svg .node rect,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .node rect,
+[data-md-color-scheme="default"] .mermaid-wrap svg .node polygon,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .node polygon,
+[data-md-color-scheme="default"] .mermaid-wrap svg .node circle,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .node circle {
+  fill: #e0e7ff !important;
+  stroke: #4f46e5 !important;
+}
+
+[data-md-color-scheme="default"] .mermaid-wrap svg .cluster rect,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .cluster rect {
+  fill: #f1f5f9 !important;
+  stroke: #94a3b8 !important;
+}
+
+[data-md-color-scheme="default"] .mermaid-wrap svg .note,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .note {
+  fill: #fef9c3 !important;
+  stroke: #ca8a04 !important;
+}
+
+[data-md-color-scheme="default"] .mermaid-wrap svg .noteText,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .noteText {
+  fill: #422006 !important;
+}
+
+[data-md-color-scheme="default"] .mermaid-wrap svg text.actor,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg text.actor,
+[data-md-color-scheme="default"] .mermaid-wrap svg text.actor > tspan,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg text.actor > tspan,
+[data-md-color-scheme="default"] .mermaid-wrap svg .messageText,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .messageText,
+[data-md-color-scheme="default"] .mermaid-wrap svg .labelText,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .labelText,
+[data-md-color-scheme="default"] .mermaid-wrap svg .nodeLabel,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .nodeLabel,
+[data-md-color-scheme="default"] .mermaid-wrap svg .cluster-label span,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .cluster-label span {
+  fill: #1e293b !important;
+  color: #1e293b !important;
+}
+
+[data-md-color-scheme="default"] .mermaid-wrap svg .actor-line,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .actor-line,
+[data-md-color-scheme="default"] .mermaid-wrap svg .messageLine0,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .messageLine0,
+[data-md-color-scheme="default"] .mermaid-wrap svg .messageLine1,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .messageLine1,
+[data-md-color-scheme="default"] .mermaid-wrap svg .flowchart-link,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .flowchart-link {
+  stroke: #475569 !important;
+}
+
+[data-md-color-scheme="default"] .mermaid-wrap svg .edgeLabel,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .edgeLabel,
+[data-md-color-scheme="default"] .mermaid-wrap svg .edgeLabel span,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .edgeLabel span {
+  color: #1e293b !important;
+  background-color: #f8fafc !important;
+}
+
+[data-md-color-scheme="default"] .mermaid-wrap svg .marker,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg .marker,
+[data-md-color-scheme="default"] .mermaid-wrap svg marker path,
+[data-md-color-scheme="default"] .mermaid-lightbox-canvas svg marker path {
+  fill: #475569 !important;
+  stroke: #475569 !important;
 }
 
 /* Full-viewport lightbox modal */

@@ -14,91 +14,26 @@
     return document.body.getAttribute("data-md-color-scheme") === "slate" ? "slate" : "default";
   }
 
-  function themeConfig(scheme) {
-    if (scheme === "slate") {
-      return {
-        theme: "base",
-        themeVariables: {
-          darkMode: true,
-          background: "#1e2129",
-          fontFamily: "system-ui, -apple-system, sans-serif",
-          fontSize: "14px",
-          primaryColor: "#2d3548",
-          primaryTextColor: "#eef2ff",
-          primaryBorderColor: "#7c8cff",
-          secondaryColor: "#252b3b",
-          secondaryTextColor: "#e2e8f0",
-          secondaryBorderColor: "#64748b",
-          tertiaryColor: "#1f2533",
-          tertiaryTextColor: "#e2e8f0",
-          tertiaryBorderColor: "#475569",
-          lineColor: "#94a3b8",
-          textColor: "#e2e8f0",
-          mainBkg: "#2d3548",
-          nodeBkg: "#2d3548",
-          nodeBorder: "#7c8cff",
-          clusterBkg: "#232836",
-          clusterBorder: "#5b6b8c",
-          titleColor: "#f8fafc",
-          edgeLabelBackground: "#1e2129",
-          actorBkg: "#2d3548",
-          actorBorder: "#7c8cff",
-          actorTextColor: "#f1f5f9",
-          actorLineColor: "#64748b",
-          signalColor: "#cbd5e1",
-          signalTextColor: "#f1f5f9",
-          labelBoxBkgColor: "#2d3548",
-          labelBoxBorderColor: "#7c8cff",
-          labelTextColor: "#f1f5f9",
-          noteBkgColor: "#3b3522",
-          noteTextColor: "#fef3c7",
-          noteBorderColor: "#eab308",
-          activationBkgColor: "#374151",
-          activationBorderColor: "#94a3b8",
-        },
-      };
-    }
+  function mermaidConfig(scheme) {
     return {
-      theme: "base",
-      themeVariables: {
-        darkMode: false,
-        background: "#f8fafc",
-        fontFamily: "system-ui, -apple-system, sans-serif",
-        fontSize: "14px",
-        primaryColor: "#e0e7ff",
-        primaryTextColor: "#1e293b",
-        primaryBorderColor: "#4f46e5",
-        secondaryColor: "#f1f5f9",
-        secondaryTextColor: "#1e293b",
-        secondaryBorderColor: "#64748b",
-        tertiaryColor: "#f8fafc",
-        tertiaryTextColor: "#1e293b",
-        tertiaryBorderColor: "#94a3b8",
-        lineColor: "#475569",
-        textColor: "#1e293b",
-        mainBkg: "#e0e7ff",
-        nodeBkg: "#e0e7ff",
-        nodeBorder: "#4f46e5",
-        clusterBkg: "#f1f5f9",
-        clusterBorder: "#94a3b8",
-        titleColor: "#0f172a",
-        edgeLabelBackground: "#f8fafc",
-        actorBkg: "#e0e7ff",
-        actorBorder: "#4f46e5",
-        actorTextColor: "#0f172a",
-        actorLineColor: "#64748b",
-        signalColor: "#334155",
-        signalTextColor: "#0f172a",
-        labelBoxBkgColor: "#e0e7ff",
-        labelBoxBorderColor: "#4f46e5",
-        labelTextColor: "#0f172a",
-        noteBkgColor: "#fef9c3",
-        noteTextColor: "#422006",
-        noteBorderColor: "#ca8a04",
-        activationBkgColor: "#e2e8f0",
-        activationBorderColor: "#64748b",
-      },
+      startOnLoad: false,
+      securityLevel: "loose",
+      theme: scheme === "slate" ? "dark" : "default",
+      flowchart: { useMaxWidth: false, htmlLabels: true },
+      sequence: { useMaxWidth: false },
     };
+  }
+
+  function normalizeSvgSize(svg) {
+    svg.style.maxWidth = "none";
+    var vb = svg.viewBox && svg.viewBox.baseVal;
+    if (vb && vb.width > 0 && vb.height > 0) {
+      svg.setAttribute("width", String(Math.ceil(vb.width)));
+      svg.setAttribute("height", String(Math.ceil(vb.height)));
+      return { w: vb.width, h: vb.height };
+    }
+    var rect = svg.getBoundingClientRect();
+    return { w: rect.width || 800, h: rect.height || 600 };
   }
 
   function ensureLightbox() {
@@ -223,27 +158,27 @@
     applyTransform();
   }
 
-  function openLightbox(svgEl) {
+  function openLightbox(source) {
     ensureLightbox();
-    var clone = svgEl.cloneNode(true);
-    clone.removeAttribute("style");
+    mermaid.initialize(mermaidConfig(currentScheme()));
+    var id = "mermaid-lb-" + ++renderSeq;
     lbCanvas.innerHTML = "";
-    lbCanvas.appendChild(clone);
     lightbox.classList.add("is-open");
     document.body.style.overflow = "hidden";
 
-    var vb = clone.viewBox && clone.viewBox.baseVal;
-    if (vb && vb.width > 0 && vb.height > 0) {
-      lbState.w = vb.width;
-      lbState.h = vb.height;
-      clone.setAttribute("width", String(vb.width));
-      clone.setAttribute("height", String(vb.height));
-    } else {
-      var rect = clone.getBoundingClientRect();
-      lbState.w = rect.width || 800;
-      lbState.h = rect.height || 600;
-    }
-    fitLightbox();
+    mermaid.render(id, source).then(function (result) {
+      if (!lightbox.classList.contains("is-open")) return;
+      lbCanvas.innerHTML = result.svg;
+      var svg = lbCanvas.querySelector("svg");
+      if (!svg) return;
+      var size = normalizeSvgSize(svg);
+      lbState.w = size.w;
+      lbState.h = size.h;
+      if (typeof result.bindFunctions === "function") {
+        result.bindFunctions(svg);
+      }
+      fitLightbox();
+    });
   }
 
   function closeLightbox() {
@@ -257,15 +192,7 @@
     if (typeof mermaid === "undefined") return;
     var scheme = currentScheme();
     lastScheme = scheme;
-    var cfg = themeConfig(scheme);
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "loose",
-      theme: cfg.theme,
-      themeVariables: cfg.themeVariables,
-      flowchart: { useMaxWidth: false, htmlLabels: true },
-      sequence: { useMaxWidth: false },
-    });
+    mermaid.initialize(mermaidConfig(scheme));
 
     var nodes = document.querySelectorAll(".mermaid, .mermaid-wrap");
     nodes.forEach(function (node) {
@@ -298,22 +225,17 @@
         holder.innerHTML = result.svg;
         var svg = holder.querySelector("svg");
         if (svg) {
-          svg.removeAttribute("style");
-          var vb = svg.viewBox && svg.viewBox.baseVal;
-          if (vb && vb.width > 0 && vb.height > 0) {
-            svg.setAttribute("width", String(Math.ceil(vb.width)));
-            svg.setAttribute("height", String(Math.ceil(vb.height)));
-          }
+          normalizeSvgSize(svg);
           wrap.appendChild(svg);
           if (typeof result.bindFunctions === "function") {
             result.bindFunctions(svg);
           }
           btn.addEventListener("click", function (ev) {
             ev.stopPropagation();
-            openLightbox(svg);
+            openLightbox(source);
           });
           wrap.onclick = function () {
-            openLightbox(svg);
+            openLightbox(source);
           };
         }
       });
