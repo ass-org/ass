@@ -4,6 +4,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
 source "$SCRIPT_DIR/manage.py.bash"
 source "$SCRIPT_DIR/remote.py.bash"
+if [ -n "${ASS_PS1:-}" ]; then
+    PS1="$ASS_PS1"
+elif [ -z "${PS1:-}" ] || [ "$PS1" = '\s-\v\$ ' ]; then
+    PS1='\u@\h:\w\$ '
+fi
 export PS1="(ass-shell) $PS1"
 cat <<'HINT'
 ==============================================================================
