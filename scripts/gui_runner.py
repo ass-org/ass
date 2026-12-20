@@ -31,13 +31,17 @@ import argparse
 import json
 import logging
 import os
+import signal
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
-if sys.version_info < (3, 11):
-    print("Python 3.11+ is needed, sorry.", file=sys.stderr)
+logger = logging.getLogger("gui_runner")
+
+if sys.version_info < (3, 7):
+    logger.error("Python 3.7+ is needed, sorry.")
     sys.exit(1)
 
 ALLOWED_ACTIONS = frozenset({
@@ -54,10 +58,52 @@ ALLOWED_ACTIONS = frozenset({
 })
 ALLOWED_ENV_KEYS = frozenset({"BUILD_TYPE", "VERBOSE", "PREFIX", "DESTDIR", "MANIFEST_DIR"})
 
-logger = logging.getLogger("gui_runner")
+_active_lock = threading.Lock()
+_active_pids: set[int] = set()
+_run_lock = threading.Lock()
+
+
+def _kill_pid_tree(pid: int) -> bool:
+    """Terminate a spawned process and all of its descendants."""
+    try:
+        if sys.platform == "win32":
+            res = subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return res.returncode == 0
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            os.kill(pid, signal.SIGTERM)
+        return True
+    except Exception as exc:
+        logger.warning(f"Failed to kill process tree {pid}: {exc}")
+        return False
+
+
+def _kill_all_active() -> list[int]:
+    """Kill every currently tracked child process tree spawned by this runner."""
+    with _active_lock:
+        pids = sorted(_active_pids)
+    killed: list[int] = []
+    for pid in pids:
+        if _kill_pid_tree(pid):
+            killed.append(pid)
+    return killed
 
 
 def _handle_request(req: dict, manage_py: Path, max_timeout: int) -> dict:
+    if req.get("control") == "kill":
+        killed = _kill_all_active()
+        msg = f"Killed active process tree(s): {killed}\n" if killed else "No active child processes to kill.\n"
+        logger.info(msg.strip())
+        return {"ok": True, "rc": 0, "timed_out": False, "killed": killed, "stdout": msg, "stderr": ""}
+
     args = req.get("args")
     timeout_sec = req.get("timeout_sec")
     req_env = req.get("env") or {}
@@ -85,39 +131,78 @@ def _handle_request(req: dict, manage_py: Path, max_timeout: int) -> dict:
         }
 
     env = os.environ.copy()
+    env.setdefault("ASS_NO_MSGBOX", "1")
     if isinstance(req_env, dict):
         for k, v in req_env.items():
             if k in ALLOWED_ENV_KEYS and isinstance(v, str):
                 env[k] = v
 
     cmd = [sys.executable, str(manage_py), *args]
-    logger.info(f"Running (timeout={timeout_sec}s): {cmd}")
-    try:
-        res = subprocess.run(
-            cmd,
-            cwd=manage_py.parent,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=float(timeout_sec),
-            shell=False,
-        )
-        return {
-            "ok": res.returncode == 0,
-            "rc": res.returncode,
-            "timed_out": False,
-            "stdout": res.stdout,
-            "stderr": res.stderr,
+    with _run_lock:
+        logger.info(f"Running (timeout={timeout_sec}s): {cmd}")
+        popen_kwargs: dict = {
+            "cwd": manage_py.parent,
+            "env": env,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "shell": False,
         }
-    except subprocess.TimeoutExpired as exc:
-        return {
-            "ok": False,
-            "rc": 124,
-            "timed_out": True,
-            "stdout": exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""),
-            "stderr": (exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or ""))
-            + f"\nTimed out after {timeout_sec}s.\n",
-        }
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        with _active_lock:
+            _active_pids.add(proc.pid)
+        try:
+            stdout, stderr = proc.communicate(timeout=float(timeout_sec))
+            return {
+                "ok": proc.returncode == 0,
+                "rc": proc.returncode,
+                "timed_out": False,
+                "stdout": stdout or "",
+                "stderr": stderr or "",
+            }
+        except subprocess.TimeoutExpired:
+            _kill_pid_tree(proc.pid)
+            try:
+                stdout, stderr = proc.communicate(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                stdout, stderr = proc.communicate()
+            return {
+                "ok": False,
+                "rc": 124,
+                "timed_out": True,
+                "stdout": stdout or "",
+                "stderr": (stderr or "") + f"\nTimed out after {timeout_sec}s (process tree terminated).\n",
+            }
+        finally:
+            with _active_lock:
+                _active_pids.discard(proc.pid)
+
+
+def _handle_conn(conn: socket.socket, manage_py: Path, max_timeout: int) -> None:
+    with conn:
+        try:
+            raw = b""
+            while not raw.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                raw += chunk
+                if len(raw) > 1_048_576:
+                    raise ValueError("Request payload too large")
+            if not raw:
+                return
+            req = json.loads(raw.decode("utf-8"))
+            resp = _handle_request(req, manage_py, max_timeout)
+        except Exception as exc:
+            resp = {"ok": False, "rc": 2, "timed_out": False, "stdout": "", "stderr": str(exc)}
+        payload = (json.dumps(resp) + "\n").encode("utf-8")
+        conn.sendall(payload)
 
 
 def serve(port: int, manage_py: Path, max_timeout: int) -> None:
@@ -127,29 +212,13 @@ def serve(port: int, manage_py: Path, max_timeout: int) -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", port))
-        srv.listen(4)
+        srv.listen(8)
         logger.info(f"Listening on 127.0.0.1:{port} (manage.py={manage_py}, max_timeout={max_timeout}s)")
 
         while True:
             conn, _ = srv.accept()
-            with conn:
-                try:
-                    raw = b""
-                    while not raw.endswith(b"\n"):
-                        chunk = conn.recv(65536)
-                        if not chunk:
-                            break
-                        raw += chunk
-                        if len(raw) > 1_048_576:
-                            raise ValueError("Request payload too large")
-                    if not raw:
-                        continue
-                    req = json.loads(raw.decode("utf-8"))
-                    resp = _handle_request(req, manage_py, max_timeout)
-                except Exception as exc:
-                    resp = {"ok": False, "rc": 2, "timed_out": False, "stdout": "", "stderr": str(exc)}
-                payload = (json.dumps(resp) + "\n").encode("utf-8")
-                conn.sendall(payload)
+            t = threading.Thread(target=_handle_conn, args=(conn, manage_py, max_timeout), daemon=True)
+            t.start()
 
 
 def main() -> None:
