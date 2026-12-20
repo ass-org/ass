@@ -24,19 +24,20 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-if sys.version_info < (3, 11):
-    logger.error("Python 3.11+ is needed, sorry.")
-    sys.exit(1)
-
 ROOT_DIR = Path(__file__).resolve().parent
-WORKSPACE_DIR = ROOT_DIR.parent
 
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
+
+if sys.version_info < (3, 9):
+    logger.error("Python 3.9+ is needed, sorry.")
+    sys.exit(1)
+
 from manage_lib.core.actions import (
     do_build,
     do_bundle,
     do_clean,
     do_codesign,
+    do_debug,
     do_docs,
     do_doctor,
     do_install,
@@ -45,6 +46,7 @@ from manage_lib.core.actions import (
     do_profile,
     do_qa,
     do_setup,
+    do_specs,
     do_test,
     do_tree,
     do_verify,
@@ -54,6 +56,7 @@ from manage_lib.core.manifest import load_manifest
 from manage_lib.core.model import AppContext, WorkspacePaths
 from manage_lib.core.utils import detect_os
 
+WORKSPACE_DIR = ROOT_DIR.parent
 DISTS = ["portable", "installer", "distro"]
 BUILD_TYPES = ["Debug", "RelWithDebInfo"]
 
@@ -144,7 +147,7 @@ def main() -> None:
     p_doctor = action_subparsers.add_parser("doctor", help="Check host system prerequisites")
     _add_common_action_args(p_doctor, default_project="all")
     p_doctor.add_argument("--skip-build-checks", action="store_true", help="Skip checking build system tools in PATH (for non build contexts)")
-    p_doctor.add_argument("--dev", action="store_true", help="Check developer tools (doxygen, clang-tidy, clang-format, cppcheck, shellcheck, ruff)")
+    p_doctor.add_argument("--dev", action="store_true", help="Check developer tools (doxygen, mkdocs, clang-tidy, clang-format, cppcheck, shellcheck, ruff)")
     p_doctor.set_defaults(func=do_doctor)
 
     p_setup = action_subparsers.add_parser("setup", help="Prepare workspace (prebuilt / git clones)")
@@ -184,6 +187,7 @@ def main() -> None:
     )
     p_build.add_argument("--sanitize", default=None, help="Enable Meson sanitizer (e.g. address,undefined or thread)")
     p_build.add_argument("--tracy", action="store_true", help="Enable opt-in Tracy profiler instrumentation (-DTRACY_ENABLE=1)")
+    p_build.add_argument("--use-ide", action="store_true", help="Force building through native IDE toolchain (xcodebuild / MSBuild)")
     p_build.set_defaults(func=do_build)
 
     p_test = action_subparsers.add_parser("test", help="Run test suites")
@@ -229,6 +233,7 @@ def main() -> None:
     p_lint.add_argument("--clang-format", action="store_true", help="Run clang-format --dry-run --Werror")
     p_lint.add_argument("--staged", action="store_true", help="Limit --clang-format to git staged files")
     p_lint.add_argument("--vulture", action="store_true", help="Run vulture (Python dead-code detection)")
+    p_lint.add_argument("--ruff", action="store_true", help="Run ruff linter on Python scripts")
     p_lint.add_argument("--licenses", action="store_true", help="Run add_license_header.py --check-only")
     p_lint.add_argument("--abi", action="store_true", help="Check ass-sdk public headers and .def symbol exports")
     p_lint.add_argument("--install-hooks", action="store_true", help="Install git pre-commit hooks across workspace repos")
@@ -241,18 +246,62 @@ def main() -> None:
     p_complete.add_argument("topic", choices=["projects"])
     p_complete.set_defaults(func=_do_complete)
 
-    p_docs = action_subparsers.add_parser("docs", help="Generate Doxygen API documentation (sdk, desktop, tx, all)")
-    p_docs.add_argument("project", nargs="?", default="all", help="Target: all (default), sdk, desktop, or tx")
+    p_docs = action_subparsers.add_parser("docs", help="Generate Doxygen API and MkDocs documentation (all, mkdocs, doxygen, sdk, desktop, tx)")
+    p_docs.add_argument("project", nargs="?", default="all", help="Target: all (default), mkdocs, doxygen, sdk, desktop, or tx")
+    p_docs.add_argument("--serve", action="store_true", help="Serve generated docs on http://local-hostname:8000 (/docs and /docs/api) in the foreground")
+    p_docs.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS, help="Enable verbose output")
     p_docs.set_defaults(func=do_docs)
 
     p_qa = action_subparsers.add_parser("qa", help="Run quality assurance checks (SBOM, SPDX, SLOC count)")
     _add_common_action_args(p_qa, default_project="all", with_build_type=True)
     p_qa.add_argument("--sbom", action="store_true", help="Inventory projects, third_party/, externals, direct_deps, and runtime loads")
-    p_qa.add_argument("--spdx", nargs="?", const="artifacts/SBOM.spdx.json", default=None, help="Write SPDX 3.0.1 JSON-LD SBOM to PATH (default: artifacts/SBOM.spdx.json)")
+    p_qa.add_argument("--spdx", nargs="?", const="artifacts/SBOM.spdx.json", default=None,
+                      help="Write SPDX 3.0.1 JSON-LD SBOM to PATH (default: artifacts/SBOM.spdx.json)")
     p_qa.add_argument("--sloccount", action="store_true", help="Count source lines of code (excluding third_party and generated headers)")
     p_qa.add_argument("--wide", action="store_true", help="Display wide output format for --sloccount")
     p_qa.add_argument("--details", action="store_true", help="Display per-file SLOC details for --sloccount")
     p_qa.set_defaults(func=do_qa)
+
+    p_specs = action_subparsers.add_parser(
+        "specs",
+        help="Validate ass/specs requirements, print traceability matrix, or analyze git diff impact",
+    )
+    _add_common_action_args(p_specs, default_project="all")
+    p_specs.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate TOML schema, IDs, repo names, and dangling REQ-* references",
+    )
+    p_specs.add_argument(
+        "--matrix",
+        action="store_true",
+        help="Print requirements traceability & verification coverage matrix",
+    )
+    p_specs.add_argument(
+        "--impact",
+        nargs="?",
+        const="WORKTREE",
+        default=None,
+        metavar="BASE_REF",
+        help="Analyze impacted REQ-* for working tree changes or git diff BASE_REF",
+    )
+    p_specs.add_argument(
+        "--staged",
+        action="store_true",
+        help="With --impact, inspect only staged (--cached) changes",
+    )
+    p_specs.add_argument(
+        "--ai-prompt",
+        action="store_true",
+        help="With --impact, emit a structured AI regression-review prompt",
+    )
+    p_specs.add_argument(
+        "--out",
+        default=None,
+        metavar="PATH",
+        help="Write --matrix (Markdown) or --impact output to a file",
+    )
+    p_specs.set_defaults(func=do_specs)
 
     p_package = action_subparsers.add_parser("package", help="Build native Linux distro packages into artifacts/<distro>[-<version>]/")
     _add_common_action_args(p_package, default_project="all")
@@ -272,6 +321,15 @@ def main() -> None:
     p_profile.add_argument("--out", default=None, help="Output path for .perf.gz (default: artifacts/profile-<proj>.perf.gz)")
     p_profile.add_argument("extra_args", nargs=argparse.REMAINDER, help="Extra arguments forwarded to the profiled binary (after --)")
     p_profile.set_defaults(func=do_profile)
+
+    p_debug = action_subparsers.add_parser("debug", help="Launch target under a debugger (gdb/lldb) or RenderDoc GPU capture")
+    _add_common_action_args(p_debug, default_project="desktop", with_build_type=True)
+    dbg_group = p_debug.add_mutually_exclusive_group()
+    dbg_group.add_argument("--renderdoc", action="store_true", help="Launch with RenderDoc (Linux/Windows) or Metal (macOS) GPU capture enabled")
+    dbg_group.add_argument("--gdb", action="store_true", help="Launch target under gdb")
+    dbg_group.add_argument("--lldb", action="store_true", help="Launch target under lldb")
+    p_debug.add_argument("extra_args", nargs=argparse.REMAINDER, help="Extra arguments forwarded to the target binary (after --)")
+    p_debug.set_defaults(func=do_debug)
 
     options = parser.parse_args()
 

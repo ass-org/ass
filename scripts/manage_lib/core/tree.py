@@ -14,6 +14,7 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import os
 import stat
 from datetime import datetime
@@ -46,10 +47,7 @@ def print_entry(path: Path) -> None:
     except OSError:
         print(f"{'N/A':<25} {'-':>12} ? {path}")
 
-def list_like_find(
-    root_dir: str = ".", 
-    ignore_dirs: set[str] | None = None
-) -> None:
+def list_like_find(root_dir: str = ".", ignore_dirs: set[str] | None = None) -> None:
     if ignore_dirs is None:
         ignore_dirs = {".git", "__pycache__"}
 

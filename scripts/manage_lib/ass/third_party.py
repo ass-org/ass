@@ -20,16 +20,15 @@ import logging
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import tomllib
 import urllib.parse
-import zipfile
 from pathlib import Path
 from typing import Any
 
 from ..core.model import AppContext
 from ..core.utils import download_file, extract_archive
+
+from ..core.toml_compat import tomllib
 
 logger = logging.getLogger(__name__)
 
@@ -38,24 +37,24 @@ STAMP_FILENAME = ".third_party_stamp"
 
 def _compute_stamp(proj_dir: Path, cfg: dict[str, Any]) -> str:
     h = hashlib.sha256()
-    h.update(f"version={cfg.get('version', '')}\n".encode("utf-8"))
-    h.update(f"sha256={cfg.get('sha256', '').lower()}\n".encode("utf-8"))
+    h.update(f"version={cfg.get('version', '')}\n".encode())
+    h.update(f"sha256={cfg.get('sha256', '').lower()}\n".encode())
     if cfg.get("filename"):
-        h.update(f"filename={cfg['filename']}\n".encode("utf-8"))
+        h.update(f"filename={cfg['filename']}\n".encode())
     for pat in cfg.get("extract", []):
-        h.update(f"extract={pat}\n".encode("utf-8"))
+        h.update(f"extract={pat}\n".encode())
     for rel_patch in cfg.get("patches", []):
         p = proj_dir / rel_patch
         if not p.is_file():
             raise FileNotFoundError(f"Missing third-party patch file: {p}")
-        h.update(f"patch={rel_patch}\n".encode("utf-8"))
+        h.update(f"patch={rel_patch}\n".encode())
         h.update(p.read_bytes())
     post_script = cfg.get("post_script", "")
     if post_script:
         sp = proj_dir / post_script
         if not sp.is_file():
             raise FileNotFoundError(f"Missing third-party post_script: {sp}")
-        h.update(f"post_script={post_script}\n".encode("utf-8"))
+        h.update(f"post_script={post_script}\n".encode())
         h.update(sp.read_bytes())
     return h.hexdigest()
 
@@ -117,7 +116,7 @@ def setup_third_party(context: AppContext, proj_dir: Path, manifest_rel: str = "
     with toml_path.open("rb") as f:
         data = tomllib.load(f)
 
-    dl_dir = proj_dir / "download"
+    dl_dir = context.paths.workspace_dir / "download"
     processed = 0
 
     for name, cfg in data.items():

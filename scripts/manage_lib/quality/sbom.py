@@ -14,17 +14,17 @@
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
 """SBOM collection and SPDX 2.3 JSON generation."""
-
 from __future__ import annotations
 
 import json
 import re
 import shutil
 import subprocess
-import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from ..core.toml_compat import tomllib
 
 
 def _detect_license_from_dir(tp_dir: Path) -> str:

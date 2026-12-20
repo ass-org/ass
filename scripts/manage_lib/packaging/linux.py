@@ -14,6 +14,7 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import email.utils
 import logging
 import re
@@ -27,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.model import AppContext
-from ..core.utils import run_cmd
+from ..core.utils import format_ball_filename, run_cmd
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ SUPPORTED_DISTROS = (
 class DebianPackageSpec:
     name: str
     template_subdir: str
-    archive_kind: str  # "tar.xz" | "zip" | "tar.gz"
+    archive_kind: str  # "tar.xz" or "zip" or "tar.gz"
 
 
 DEBIAN_PACKAGES: dict[str, DebianPackageSpec] = {
@@ -151,7 +152,7 @@ def _build_debian_package(context: AppContext, spec: DebianPackageSpec, version:
     deb_version = version.removeprefix("v")
     ws = context.paths.workspace_dir
     template_dir = ws / "ass" / "packaging" / "linux" / spec.template_subdir / "debian"
-    dl_dir = ws / "ass" / "download"
+    dl_dir = ws / "download"
 
     _update_debian_changelog(template_dir / "changelog", spec.name, deb_version)
     base_url = _parse_watch_base_url(template_dir / "watch", spec.template_subdir)
@@ -160,7 +161,8 @@ def _build_debian_package(context: AppContext, spec: DebianPackageSpec, version:
         ball_name = f"ass-{version}-sources.tar.xz"
         ball_url = f"{base_url}/{version}/{ball_name}"
     elif spec.template_subdir == "ass-assets":
-        ball_name = f"ass-assets-{version}-1-any-any-portable.zip"
+        assets_proj = context.manifest.projects["assets"]
+        ball_name = f"{format_ball_filename(assets_proj, 'any', 'any', 'portable', rev_override=version)}.zip"
         ball_url = f"{base_url}/{version}/{ball_name}"
     else:
         raise ValueError(f"Unsupported Debian package template: {spec.template_subdir}")

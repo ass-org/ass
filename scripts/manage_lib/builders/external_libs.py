@@ -15,6 +15,7 @@
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
 """Shared helpers for per-project `manage_hooks.py` `do_setup` hooks staging third-party libs in <project>/external/."""
+from __future__ import annotations
 
 import logging
 import os
@@ -25,14 +26,14 @@ from pathlib import Path
 from ..core.model import AppContext
 from ..core.utils import download_file, extract_archive, run_cmd
 
-logger = logging.getLogger(__name__)
+from ..core.toml_compat import tomllib
 
-CMAKE_VERSION = "3.31.6"
+logger = logging.getLogger(__name__)
 
 
 def external_download_dir(context: AppContext) -> Path:
     """Shared download cache (singular 'download', same as manage_lib.ass.externals)."""
-    return context.paths.prebuilt_dir / "external" / "download"
+    return context.paths.workspace_dir / "download"
 
 
 def external_platform_dir(context: AppContext) -> str:
@@ -60,36 +61,39 @@ def stage_archive(context: AppContext, name: str, url: str, dest: Path, marker: 
 
 def ensure_cmake(context: AppContext, ext_plat_dir: Path) -> str:
     """Return a cmake executable: PATH, else a portable CMake staged under ext_plat_dir/cmake."""
+    # From system
     found = shutil.which("cmake")
     if found:
         return found
     plat = context.host.sys_platform
+    if plat == "darwin":
+        cmake_app = "/Applications/CMake.app/Contents/bin/cmake"
+        if os.path.isfile(cmake_app) and os.access(cmake_app, os.X_OK):
+            return cmake_app
+    # From staging
     if plat == "win32":
-        flavor, binrel, ext = "windows-x86_64", "bin/cmake.exe", "zip"
+        binrel = "bin/cmake.exe"
     elif plat == "darwin":
-        flavor, binrel, ext = "macos-universal", "CMake.app/Contents/bin/cmake", "tar.gz"
+        binrel = "CMake.app/Contents/bin/cmake"
     else:
-        flavor, binrel, ext = "linux-x86_64", "bin/cmake", "tar.gz"
+        binrel = "bin/cmake"
     dest = ext_plat_dir / "cmake"
     cmake_bin = dest / binrel
     if not cmake_bin.is_file():
-        base = f"cmake-{CMAKE_VERSION}-{flavor}"
-        url = f"https://github.com/Kitware/CMake/releases/download/v{CMAKE_VERSION}/{base}.{ext}"
-        archive = external_download_dir(context) / f"{base}.{ext}"
-        download_file(url, archive)
+        ext_toml = context.paths.workspace_dir / "meta" / "externals.toml"
+        with ext_toml.open("rb") as f:
+            cfg = tomllib.load(f).get("cmake", {})
+        url_key = "linux_url" if plat in ("linux", "steamrt") else f"{plat}_url"
+        sha_key = "linux_sha256" if plat in ("linux", "steamrt") else f"{plat}_sha256"
+        url = cfg[url_key]
+        sha256 = cfg.get(sha_key, "")
+        archive = external_download_dir(context) / url.rsplit("/", 1)[-1]
+        download_file(url, archive, sha256=sha256)
         extract_archive(archive, dest, strip_root=True)
     return str(cmake_bin)
 
 
-def cmake_build_install(
-    context: AppContext,
-    cmake: str,
-    src_dir: Path,
-    prefix: Path,
-    cmake_args: list[str],
-    *,
-    jobs: int | None = None,
-) -> None:
+def cmake_build_install(context: AppContext, cmake: str, src_dir: Path, prefix: Path, cmake_args: list[str], *, jobs: int | None = None) -> None:
     """Configure, build (Release) and install a CMake project into prefix, in a throwaway build dir."""
     n_jobs = jobs or int(os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "") or os.cpu_count() or 2)
     gen_args: list[str] = []

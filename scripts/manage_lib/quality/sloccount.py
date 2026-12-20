@@ -14,16 +14,19 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import fnmatch
 import os
 import shutil
 import subprocess
 import tempfile
-import tomllib
 from pathlib import Path
 
 from ..core.model import AppContext
 from ..core.utils import get_project_dirname
+
+from ..core.toml_compat import tomllib
+
 
 _DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[3] / "meta" / "sloccount.toml"
 

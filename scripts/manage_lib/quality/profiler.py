@@ -25,10 +25,9 @@ from manage_lib.builders.build_helpers import find_built_artifact
 from manage_lib.core.model import AppContext
 from manage_lib.core.utils import download_file, extract_archive, get_project_dirname
 
-logger = logging.getLogger(__name__)
+from ..core.toml_compat import tomllib
 
-TRACY_VERSION = "0.11.1"
-TRACY_URL = f"https://github.com/wolfpld/tracy/archive/refs/tags/v{TRACY_VERSION}.tar.gz"
+logger = logging.getLogger(__name__)
 
 
 def ensure_tracy_client(context: AppContext) -> Path:
@@ -37,13 +36,19 @@ def ensure_tracy_client(context: AppContext) -> Path:
     client_cpp = tracy_dir / "public" / "TracyClient.cpp"
     if client_cpp.is_file():
         return tracy_dir
-    dl_dir = context.paths.prebuilt_dir / "external" / "download"
-    archive = dl_dir / f"tracy-v{TRACY_VERSION}.tar.gz"
-    download_file(TRACY_URL, archive)
+    ext_toml = context.paths.ass_dir / "meta" / "externals.toml"
+    with ext_toml.open("rb") as f:
+        cfg = tomllib.load(f).get("tracy", {})
+    url = cfg["download_url"]
+    version = cfg.get("version", "0.11.1")
+    sha256 = cfg.get("sha256", "")
+    dl_dir = context.paths.workspace_dir / "download"
+    archive = dl_dir / url.rsplit("/", 1)[-1]
+    download_file(url, archive, sha256=sha256)
     extract_archive(archive, tracy_dir, strip_root=True)
     if not client_cpp.is_file():
         raise FileNotFoundError(f"TracyClient.cpp not found after extraction under {tracy_dir}")
-    logger.info(f"[profile] Tracy v{TRACY_VERSION} staged at {tracy_dir}")
+    logger.info(f"[profile] Tracy v{version} staged at {tracy_dir}")
     return tracy_dir
 
 

@@ -14,6 +14,7 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import logging
 import re
 import struct

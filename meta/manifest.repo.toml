@@ -7,11 +7,12 @@ ignore_dirs = [".git", "__pycache__", "artifacts", "build", "build-lin", "build-
 
 [projects.sdl]
 type = "lib"
-rev = "v0.5.4"
+rev = "v0.5.5"
 
 [projects.assets]
 type = "assets"
-rev = "v0.5.4"
+rev = "v0.5.5"
+ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}"
 
 [projects.ffmpeg]
 type = "lib"
@@ -70,7 +71,7 @@ depends_on = [
 
 [projects.mod-shader-hotreload]
 type = "mod"
-rev = "v0.5.4"
+rev = "main"
 depends_on = [
   { name = "sdk", kind = "binary" },
   { name = "sdl", kind = "binary" },

@@ -32,7 +32,7 @@ _ass_remote_py() {
         cword=$COMP_CWORD
     }
 
-    local subcmds="build bundle clean clean-build cmd docs doctor fetch-artifacts functional-test install lint package profile qa setup sync test verify"
+    local subcmds="build bundle clean clean-build cmd docs doctor fetch-artifacts fetch-captures functional-test install lint package profile qa setup sync test verify"
     local global_opts="-h --help --config -v --verbose --parallel"
 
     case "$prev" in
@@ -135,7 +135,7 @@ _ass_remote_py() {
         return 0
     fi
 
-    if [[ "$subcmd" != "cmd" && "$subcmd" != "fetch-artifacts" && "$subcmd" != "functional-test" ]]; then
+    if [[ "$subcmd" != "cmd" && "$subcmd" != "fetch-artifacts" && "$subcmd" != "fetch-captures" && "$subcmd" != "functional-test" ]]; then
         COMPREPLY=($(compgen -W "$(_ass_remote_projects) all" -- "$cur"))
     fi
 }

@@ -14,6 +14,7 @@
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
 """Shared verification, unit-test execution, and staging helpers for internal and external ASS mods."""
+from __future__ import annotations
 
 import json
 import logging
@@ -22,12 +23,44 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ..builders.build_helpers import build_output_dir, copy_file_to, find_built_artifact, meson_build_dir
-from ..core.model import AppContext
+from ..builders.build_helpers import (
+    build_output_dir,
+    configure_native_project,
+    copy_file_to,
+    find_built_artifact,
+    load_targets,
+    meson_build_dir,
+)
+from ..core.model import AppContext, ProjectConfig
 from ..core.utils import run_cmd
+from .ass_runtime import prepare_ass_targets
 from .shaders import compile_shader_tree, stage_mod_shaders
 
 logger = logging.getLogger(__name__)
+
+
+def configure_mod_project(
+    context: AppContext,
+    proj: ProjectConfig,
+    proj_dir: Path,
+    *,
+    extra_include_dirs: list[str] | None = None,
+    extra_lib_dirs: list[str] | None = None,
+    extra_ldflags: list[str] | None = None,
+) -> None:
+    """Configure an ASS mod from meta/targets.toml across Linux (Meson), macOS (Xcode+Make), and Windows (MSBuild)."""
+    plat = context.host.sys_platform
+    if plat in ("darwin", "win32"):
+        targets = load_targets(
+            proj_dir,
+            plat,
+            extra_include_dirs=extra_include_dirs,
+            extra_lib_dirs=extra_lib_dirs,
+            extra_ldflags=extra_ldflags,
+        )
+        configure_native_project(context, proj, proj_dir, targets, target_enricher=prepare_ass_targets)
+    else:
+        configure_native_project(context, proj, proj_dir, [])
 
 
 def default_mod_id(proj_name: str) -> str:
@@ -90,14 +123,14 @@ def verify_mod_package(
     manifest = find_mod_manifest(proj_dir, mid)
     if not manifest:
         raise FileNotFoundError(f"[{proj_name}] Missing mod manifest: {proj_dir / 'meta' / (mid + '.json')}")
-    with open(manifest, "r", encoding="utf-8") as f:
+    with open(manifest, encoding="utf-8") as f:
         data = json.load(f)
     if not data.get("name"):
         raise ValueError(f"[{proj_name}] Invalid mod manifest (missing 'name'): {manifest}")
 
     if context.host.sys_platform in ("linux", "steamrt") and shutil.which("nm"):
         out = subprocess.check_output(["nm", "-D", str(mod_lib)], text=True)
-        for sym in ("ass_mod_init", "ass_mod_shutdown"):
+        for sym in ("ass_mod_init", "ass_mod_shutdown", "ass_mod_get_version", "ass_mod_get_abi_version"):
             if sym not in out:
                 raise RuntimeError(f"[{proj_name}] Missing required mod symbol '{sym}' in {mod_lib}")
 
@@ -161,14 +194,25 @@ def _copy_if_changed(src: Path, dst: Path) -> None:
 
 
 def sync_mod_to_desktop_install(context: AppContext, mod_install_dir: Path, mod_id: str) -> None:
-    """If install/ass-desktop/data/mods exists, incrementally sync staged mod there for live dev reload."""
-    desktop_mods = context.paths.installs_dir / "ass-desktop" / "data" / "mods"
-    if not desktop_mods.is_dir() or not mod_install_dir.is_dir():
+    """Incrementally sync staged mod into install/ass-desktop and active desktop build dir for live dev reload."""
+    if not mod_install_dir.is_dir():
         return
-    dst_root = desktop_mods / mod_id
-    for src in mod_install_dir.rglob("*"):
-        if src.is_dir() and not src.is_symlink():
+    plat_build_sub = {
+        "linux": "build-lin",
+        "steamrt": "build-steamrt4",
+        "darwin": "build-mac",
+        "win32": "build-win",
+    }.get(context.host.sys_platform)
+    targets = [context.paths.installs_dir / "ass-desktop" / "data" / "mods"]
+    if plat_build_sub:
+        targets.append(context.paths.workspace_dir / "ass-desktop" / plat_build_sub / context.options.build_type / "data" / "mods")
+    for desktop_mods in targets:
+        if not desktop_mods.is_dir():
             continue
-        rel = src.relative_to(mod_install_dir)
-        _copy_if_changed(src, dst_root / rel)
-    logger.info(f"[{mod_id}] Synced live dev mod -> {dst_root}")
+        dst_root = desktop_mods / mod_id
+        for src in mod_install_dir.rglob("*"):
+            if src.is_dir() and not src.is_symlink():
+                continue
+            rel = src.relative_to(mod_install_dir)
+            _copy_if_changed(src, dst_root / rel)
+        logger.info(f"[{mod_id}] Synced live dev mod -> {dst_root}")

@@ -66,6 +66,7 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
     target_blocks: list[str] = []
     source_phases: list[str] = []
     framework_phases: list[str] = []
+    shell_phases: list[str] = []
     proxy_blocks: list[str] = []
     dep_blocks: list[str] = []
     config_blocks: list[str] = []
@@ -82,26 +83,28 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
     proj_rel_id = _xcode_id(f"CFG:proj:RelWithDebInfo:{proj_name}")
 
     # Pre-compute target IDs and product file refs for intra-project dependencies
-    target_meta: dict[str, tuple[str, str, str]] = {}
+    target_meta: dict[str, tuple[str, str, str, str]] = {}
     for tgt in targets:
         tname = tgt["name"]
+        prod_name = tgt.get("product_name", tname)
         kind = tgt.get("kind", "exe")
-        if kind == "shared_lib":
-            prod_file = f"lib{tname}.dylib"
+        if kind in ("shared_lib", "mod"):
+            prod_file = f"lib{prod_name}.dylib"
         elif kind == "static_lib":
-            prod_file = f"lib{tname}.a"
+            prod_file = f"lib{prod_name}.a"
         else:
-            prod_file = tname
+            prod_file = prod_name
         tid = _xcode_id(f"TGT:{proj_name}:{tname}")
         prod_id = _xcode_id(f"PROD:{proj_name}:{tname}")
-        target_meta[tname] = (tid, prod_id, prod_file)
+        target_meta[tname] = (tid, prod_id, prod_file, kind)
 
     all_src_ids: list[str] = []
 
     for tgt in targets:
         tname = tgt["name"]
+        prod_name = tgt.get("product_name", tname)
         kind = tgt.get("kind", "exe")
-        if kind == "shared_lib":
+        if kind in ("shared_lib", "mod"):
             prod_type = "com.apple.product-type.library.dynamic"
             ft = "compiled.mach-o.dylib"
         elif kind == "static_lib":
@@ -111,12 +114,12 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
             prod_type = "com.apple.product-type.tool"
             ft = "compiled.mach-o.executable"
 
-        tid, prod_id, prod_file = target_meta[tname]
+        tid, prod_id, prod_file, _ = target_meta[tname]
         target_ids.append(tid)
         product_refs.append(prod_id)
         file_refs.append(
             f'\t\t{prod_id} /* {prod_file} */ = {{isa = PBXFileReference; '
-            f'explicitFileType = "{ft}"; includeInIndex = 0; path = "{prod_file}"; sourceTree = BUILT_PRODUCTS_DIR; }};'
+            f'explicitFileType = "{ft}"; includeInIndex = 0; path = {_q(prod_file)}; sourceTree = BUILT_PRODUCTS_DIR; }};'
         )
 
         src_phase_id = _xcode_id(f"PHS:src:{proj_name}:{tname}")
@@ -146,18 +149,16 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
             f"\t\t}};"
         )
 
-        # Intra-project target dependencies + linked products phase
+        # Intra-project target dependencies + linked library products phase
         tgt_dep_ids: list[str] = []
         fw_bld_ids: list[str] = []
         for dep_name in tgt.get("depends_on", []):
             if dep_name not in target_meta:
                 continue
-            dep_tid, dep_prod_id, dep_prod_file = target_meta[dep_name]
+            dep_tid, dep_prod_id, dep_prod_file, dep_kind = target_meta[dep_name]
             proxy_id = _xcode_id(f"PROXY:{proj_name}:{tname}:{dep_name}")
             dep_id = _xcode_id(f"DEP:{proj_name}:{tname}:{dep_name}")
-            link_bid = _xcode_id(f"BLDLINK:{proj_name}:{tname}:{dep_name}")
             tgt_dep_ids.append(dep_id)
-            fw_bld_ids.append(link_bid)
             proxy_blocks.append(
                 f"\t\t{proxy_id} = {{\n"
                 f"\t\t\tisa = PBXContainerItemProxy;\n"
@@ -174,9 +175,12 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
                 f"\t\t\ttargetProxy = {proxy_id};\n"
                 f"\t\t}};"
             )
-            build_files.append(
-                f'\t\t{link_bid} /* {dep_prod_file} */ = {{isa = PBXBuildFile; fileRef = {dep_prod_id}; }};'
-            )
+            if dep_kind in ("shared_lib", "static_lib", "mod"):
+                link_bid = _xcode_id(f"BLDLINK:{proj_name}:{tname}:{dep_name}")
+                fw_bld_ids.append(link_bid)
+                build_files.append(
+                    f'\t\t{link_bid} /* {dep_prod_file} */ = {{isa = PBXBuildFile; fileRef = {dep_prod_id}; }};'
+                )
 
         phases = [src_phase_id]
         if fw_bld_ids:
@@ -191,11 +195,39 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
                 f"\t\t}};"
             )
 
+        post_build_install = tgt.get("post_build_install")
+        if post_build_install:
+            sh_phase_id = _xcode_id(f"PHS:sh:{proj_name}:{tname}")
+            phases.append(sh_phase_id)
+            script_body = (
+                'if [ -z "${ASS_IN_MANAGE_BUILD:-}" ] && [ -f "${SRCROOT}/../../ass/manage.py" ]; then\\n'
+                f'  PATH="/opt/homebrew/bin:/usr/local/bin:${{PATH}}" python3 "${{SRCROOT}}/../../ass/manage.py" install {post_build_install}\\n'
+                "fi\\n"
+            )
+            escaped_script = script_body.replace('"', '\\"')
+            shell_phases.append(
+                f"\t\t{sh_phase_id} /* Stage {tname} */ = {{\n"
+                f"\t\t\tisa = PBXShellScriptBuildPhase;\n"
+                f"\t\t\talwaysOutOfDate = 1;\n"
+                f"\t\t\tbuildActionMask = 2147483647;\n"
+                f"\t\t\tfiles = ();\n"
+                f"\t\t\tinputPaths = ();\n"
+                f'\t\t\tname = "Stage {tname}";\n'
+                f"\t\t\toutputPaths = ();\n"
+                f"\t\t\trunOnlyForDeploymentPostprocessing = 0;\n"
+                f"\t\t\tshellPath = /bin/sh;\n"
+                f'\t\t\tshellScript = "{escaped_script}";\n'
+                f"\t\t}};"
+            )
+
         inc_flags = ", ".join(
             _q(inc if Path(inc).is_absolute() else f"../{inc}")
             for inc in tgt.get("include_dirs", [])
         )
-        fw_dirs = ", ".join(_q(d) for d in tgt.get("framework_dirs", []))
+        fw_dirs = ", ".join(
+            _q(d if Path(d).is_absolute() else f"../{d}")
+            for d in tgt.get("framework_dirs", [])
+        )
         lib_dirs = ", ".join(
             _q(d if Path(d).is_absolute() else f"../{d}")
             for d in tgt.get("lib_dirs", [])
@@ -210,9 +242,12 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
             else:
                 stem = lib[3:] if lib.startswith("lib") else lib
                 ld_flags_list.append(_q(f"-l{stem}"))
-        if kind in ("exe", "shared_lib"):
-            ld_flags_list.extend([_q("-Wl,-rpath,@executable_path"), _q("-Wl,-rpath,@loader_path")])
-        for flag in tgt.get("extra_ldflags", []):
+        extra_ld = tgt.get("extra_ldflags", [])
+        if kind in ("exe", "shared_lib", "mod"):
+            for rf in ("-Wl,-rpath,@executable_path", "-Wl,-rpath,@loader_path"):
+                if rf not in extra_ld:
+                    ld_flags_list.append(_q(rf))
+        for flag in extra_ld:
             ld_flags_list.append(_q(flag))
         ld_flags = ", ".join(ld_flags_list)
 
@@ -224,7 +259,7 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
         t_dbg_id = _xcode_id(f"CFG:tgt:Debug:{proj_name}:{tname}")
         t_rel_id = _xcode_id(f"CFG:tgt:RelWithDebInfo:{proj_name}:{tname}")
 
-        exec_prefix = "lib" if kind in ("shared_lib", "static_lib") else ""
+        exec_prefix = "lib" if kind in ("shared_lib", "static_lib", "mod") else ""
         for cid, cname, opt, cfg_defs in (
             (t_dbg_id, "Debug", "0", []),
             (t_rel_id, "RelWithDebInfo", "s", ["NDEBUG=1"]),
@@ -238,10 +273,13 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
                 f"\t\t\t\tFRAMEWORK_SEARCH_PATHS = ({fw_dirs});",
                 f"\t\t\t\tLIBRARY_SEARCH_PATHS = ({lib_dirs});",
                 f"\t\t\t\tOTHER_LDFLAGS = ({ld_flags});",
-                f'\t\t\t\tPRODUCT_NAME = "{tname}";',
+                f"\t\t\t\tPRODUCT_NAME = {_q(prod_name)};",
             ]
-            if kind == "shared_lib":
+            if kind in ("shared_lib", "mod"):
                 settings.append('\t\t\t\tDYLIB_INSTALL_NAME_BASE = "@rpath";')
+            if tgt.get("native_arch_only", False):
+                settings.append('\t\t\t\tARCHS = "$(NATIVE_ARCH_ACTUAL)";')
+                settings.append("\t\t\t\tONLY_ACTIVE_ARCH = YES;")
             if tgt.get("visibility_hidden", False):
                 settings.append("\t\t\t\tGCC_SYMBOLS_PRIVATE_EXTERN = YES;")
             if has_objc:
@@ -275,7 +313,7 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
             f"\t\t\tbuildRules = ();\n"
             f"\t\t\tdependencies = ({', '.join(tgt_dep_ids)});\n"
             f'\t\t\tname = "{tname}";\n'
-            f'\t\t\tproductName = "{tname}";\n'
+            f"\t\t\tproductName = {_q(prod_name)};\n"
             f"\t\t\tproductReference = {prod_id};\n"
             f'\t\t\tproductType = "{prod_type}";\n'
             f"\t\t}};"
@@ -320,8 +358,10 @@ def generate_xcode_project(proj_dir: Path, proj_name: str, targets: list[dict[st
         f'\t\t{src_grp_id} = {{isa = PBXGroup; children = ({", ".join(all_src_ids)}); name = Sources; sourceTree = "<group>"; }};',
         f'\t\t{prod_grp_id} = {{isa = PBXGroup; children = ({", ".join(product_refs)}); name = Products; sourceTree = "<group>"; }};',
         *target_blocks,
-        f'\t\t{proj_id} = {{isa = PBXProject; buildConfigurationList = {proj_cfg_list_id}; compatibilityVersion = "Xcode 15.0"; mainGroup = {main_grp_id}; productRefGroup = {prod_grp_id}; targets = ({", ".join(target_ids)}); }};',
+        f'\t\t{proj_id} = {{isa = PBXProject; buildConfigurationList = {proj_cfg_list_id}; compatibilityVersion = "Xcode 15.0"; '
+        f'mainGroup = {main_grp_id}; productRefGroup = {prod_grp_id}; targets = ({", ".join(target_ids)}); }};',
         *source_phases,
+        *shell_phases,
         *dep_blocks,
         *config_blocks,
         *config_lists,

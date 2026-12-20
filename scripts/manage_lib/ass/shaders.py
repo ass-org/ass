@@ -16,7 +16,6 @@
 """Build-time native shader compiler for ASS (DFSG-compliant on Linux via glslangValidator)."""
 
 from __future__ import annotations
-
 import argparse
 import logging
 import os

@@ -14,9 +14,12 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 from pathlib import Path
-import tomllib
 from ..core.model import DepKind, Dependency, ProjectConfig, Manifest
+
+from ..core.toml_compat import tomllib
+
 
 def _parse_dependencies(raw_deps: list[str | dict]) -> list[Dependency]:
     deps: list[Dependency] = []

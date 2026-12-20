@@ -23,14 +23,17 @@ Runs interactively by default: shows a unified diff for each file needing a fix
 and asks for confirmation ([y]es / [n]o / [a]ll / [q]uit) before writing.
 Use --check-only for non-interactive CI checks (prints non-compliant files to stderr and exits 1).
 """
+from __future__ import annotations
 
 import argparse
 import difflib
 import os
 import re
 import sys
-import tomllib
 from pathlib import Path
+
+from ..core.toml_compat import tomllib
+
 
 _CONFIG_PATH = Path(__file__).resolve().parents[3] / "meta" / "lint" / "license_header.toml"
 with _CONFIG_PATH.open("rb") as _f:

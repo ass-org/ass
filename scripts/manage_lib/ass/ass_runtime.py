@@ -14,6 +14,7 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import hashlib
 import json
 import shutil
@@ -22,20 +23,21 @@ from typing import Any
 
 from ..builders.build_helpers import build_output_dir, get_project_install_dir, resolve_dep_dir
 from ..core.model import AppContext
+from .externals import resolve_sdl3_image_dir
 
 
 def resolve_sdl_dir(context: AppContext) -> Path | None:
     """Locate staged/installed/prebuilt ass-sdl directory (unused in distro and steamrt)."""
     if context.options.dist == "distro" or context.host.sys_platform == "steamrt":
         return None
-    for candidate in (
-        get_project_install_dir(context, "sdl"),
-        context.paths.prebuilt_dir / "ass-sdl",
-        context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
-        context.paths.workspace_dir / "ass-sdl" / "build-mac" / "stage",
-        context.paths.workspace_dir / "ass-sdl" / "build-win" / "stage",
-    ):
-        if candidate.is_dir():
+    plat_stage = {
+        "linux": context.paths.workspace_dir / "ass-sdl" / "build-lin" / "stage",
+        "darwin": context.paths.workspace_dir / "ass-sdl" / "build-mac" / "stage",
+        "win32": context.paths.workspace_dir / "ass-sdl" / "build-win" / "stage",
+    }.get(context.host.sys_platform)
+    candidates = [c for c in (plat_stage, get_project_install_dir(context, "sdl"), context.paths.prebuilt_dir / "ass-sdl") if c is not None]
+    for candidate in candidates:
+        if candidate.is_dir() and any(candidate.iterdir()):
             return candidate
     return None
 
@@ -53,7 +55,7 @@ def prepare_ass_targets(context: AppContext, targets: list[dict[str, Any]]) -> l
             expanded_incs: list[str] = []
             for inc in copy_t.get("include_dirs", []):
                 if inc == "../ass-sdk/include" or inc == str(sdk_inc):
-                    for sub in ("ass", "tx", "third_party"):
+                    for sub in ("third_party",):
                         if (sdk_inc / sub).is_dir():
                             expanded_incs.append(str(sdk_inc / sub))
                     expanded_incs.append(str(sdk_inc))
@@ -62,12 +64,19 @@ def prepare_ass_targets(context: AppContext, targets: list[dict[str, Any]]) -> l
             copy_t["include_dirs"] = expanded_incs
         if copy_t.get("link_sdk") or copy_t.get("link_sdk_stubs"):
             sdk_lib_dir = None
-            if sdk_dir and (sdk_dir / "lib").is_dir():
+            sdk_ws = context.paths.workspace_dir / "ass-sdk"
+            if sdk_ws.is_dir():
+                ws_out = build_output_dir(context, sdk_ws)
+                if ws_out.is_dir():
+                    sdk_lib_dir = ws_out
+            if sdk_lib_dir is None and sdk_dir and (sdk_dir / "lib").is_dir():
                 sdk_lib_dir = sdk_dir / "lib"
-            elif (context.paths.workspace_dir / "ass-sdk").is_dir():
-                cand = build_output_dir(context, context.paths.workspace_dir / "ass-sdk")
-                if cand.is_dir():
-                    sdk_lib_dir = cand
+            if sdk_lib_dir is None:
+                inst_sdk_lib = get_project_install_dir(context, "sdk") / "lib"
+                if inst_sdk_lib.is_dir():
+                    sdk_lib_dir = inst_sdk_lib
+            if sdk_lib_dir is None and sdk_ws.is_dir():
+                sdk_lib_dir = build_output_dir(context, sdk_ws)
             if sdk_lib_dir:
                 copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdk_lib_dir)]
                 if copy_t.get("link_sdk"):
@@ -85,57 +94,78 @@ def prepare_ass_targets(context: AppContext, targets: list[dict[str, Any]]) -> l
                 )
             if sdl_dir:
                 if plat == "darwin":
-                    copy_t["framework_dirs"] = [*copy_t.get("framework_dirs", []), str(sdl_dir)]
+                    # Staged frameworks take precedence over any stale /Library/Frameworks install.
+                    copy_t["framework_dirs"] = [str(sdl_dir), *copy_t.get("framework_dirs", [])]
                     copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "SDL3.framework" / "Headers")]
                 elif plat == "win32":
                     copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_dir / "include")]
                     copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_dir / "lib" / "x64")]
                     copy_t["libs"] = [*copy_t.get("libs", []), "SDL3.lib"]
+        sdl_img_dir = resolve_sdl3_image_dir(context)
+        if sdl_img_dir is None and sdl_dir is not None:
+            sdl_img_dir = sdl_dir
+        if "SDL3_image" in copy_t.get("frameworks", []) and plat == "darwin":
+            if sdl_img_dir is not None and (sdl_img_dir / "SDL3_image.framework").is_dir():
+                copy_t["framework_dirs"] = [str(sdl_img_dir), *copy_t.get("framework_dirs", [])]
+                copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_img_dir / "SDL3_image.framework" / "Headers")]
+        elif "SDL3_image.lib" in copy_t.get("libs", []) and plat == "win32":
+            if sdl_img_dir is not None:
+                if (sdl_img_dir / "include").is_dir():
+                    copy_t["include_dirs"] = [*copy_t.get("include_dirs", []), str(sdl_img_dir / "include")]
+                if (sdl_img_dir / "lib" / "x64").is_dir():
+                    copy_t["lib_dirs"] = [*copy_t.get("lib_dirs", []), str(sdl_img_dir / "lib" / "x64")]
         enriched.append(copy_t)
     return enriched
 
 
 def stage_sdl_runtime(context: AppContext, dst_dir: Path) -> None:
-    """Copy shipped SDL3 runtime library/framework into dst_dir (build or install dir) for non-distro builds."""
+    """Copy shipped SDL3, SDL3_image, and forksdl runtime libraries/frameworks into dst_dir."""
     sdl_dir = resolve_sdl_dir(context)
-    if not sdl_dir:
+    sdl_img_dir = resolve_sdl3_image_dir(context)
+    if not sdl_dir and not sdl_img_dir:
         return
     dst_dir.mkdir(parents=True, exist_ok=True)
     plat = context.host.sys_platform
+    roots = [r for r in (sdl_dir, sdl_img_dir) if r is not None]
     if plat in ("linux", "steamrt"):
-        for lib_sub in ("lib", "lib64"):
-            ldir = sdl_dir / lib_sub
-            if ldir.is_dir():
-                for pattern in ("libSDL3.so*", "libSDL3_image.so*", "libforksdl.so*"):
-                    for so in ldir.glob(pattern):
-                        dst = dst_dir / so.name
+        for root in roots:
+            for lib_sub in ("lib", "lib64"):
+                ldir = root / lib_sub
+                if ldir.is_dir():
+                    for pattern in ("libSDL3.so*", "libSDL3_image.so*", "libforksdl.so*"):
+                        for so in ldir.glob(pattern):
+                            dst = dst_dir / so.name
+                            if dst.exists() or dst.is_symlink():
+                                dst.unlink()
+                            shutil.copy2(so, dst, follow_symlinks=False)
+    elif plat == "win32":
+        for root in roots:
+            for dll_name in ("SDL3.dll", "SDL3_image.dll", "forksdl.dll"):
+                dll = root / "lib" / "x64" / dll_name
+                if dll.is_file():
+                    dst = dst_dir / dll.name
+                    if dst.is_file():
+                        s_st, d_st = dll.stat(), dst.stat()
+                        if s_st.st_size == d_st.st_size and s_st.st_mtime_ns == d_st.st_mtime_ns:
+                            continue
+                    shutil.copy2(dll, dst)
+    elif plat == "darwin":
+        for root in roots:
+            for fw_name in ("SDL3.framework", "SDL3_image.framework"):
+                fw = root / fw_name
+                if fw.is_dir():
+                    dst_fw = dst_dir / fw_name
+                    if dst_fw.exists():
+                        shutil.rmtree(dst_fw)
+                    shutil.copytree(fw, dst_fw, symlinks=True)
+            for lib_sub in ("lib", "lib64"):
+                ldir = root / lib_sub
+                if ldir.is_dir():
+                    for dylib in ldir.glob("libforksdl*.dylib"):
+                        dst = dst_dir / dylib.name
                         if dst.exists() or dst.is_symlink():
                             dst.unlink()
-                        shutil.copy2(so, dst, follow_symlinks=False)
-    elif plat == "win32":
-        for dll in (
-            sdl_dir / "lib" / "x64" / "SDL3.dll",
-            sdl_dir / "lib" / "x64" / "SDL3_image.dll",
-            sdl_dir / "lib" / "x64" / "forksdl.dll",
-        ):
-            if dll.is_file():
-                shutil.copy2(dll, dst_dir / dll.name)
-    elif plat == "darwin":
-        for fw_name in ("SDL3.framework", "SDL3_image.framework"):
-            fw = sdl_dir / fw_name
-            if fw.is_dir():
-                dst_fw = dst_dir / fw_name
-                if dst_fw.exists():
-                    shutil.rmtree(dst_fw)
-                shutil.copytree(fw, dst_fw, symlinks=True)
-        for lib_sub in ("lib", "lib64"):
-            ldir = sdl_dir / lib_sub
-            if ldir.is_dir():
-                for dylib in ldir.glob("libforksdl*.dylib"):
-                    dst = dst_dir / dylib.name
-                    if dst.exists() or dst.is_symlink():
-                        dst.unlink()
-                    shutil.copy2(dylib, dst, follow_symlinks=False)
+                        shutil.copy2(dylib, dst, follow_symlinks=False)
 
 
 def resolve_ffmpeg_dir(context: AppContext) -> Path | None:
@@ -177,6 +207,10 @@ def stage_ffmpeg_runtime(context: AppContext, dst_dir: Path) -> None:
         for pat in patterns:
             for lib in sdir.glob(pat):
                 dst = dst_dir / lib.name
+                if plat == "win32" and dst.is_file():
+                    s_st, d_st = lib.stat(), dst.stat()
+                    if s_st.st_size == d_st.st_size and s_st.st_mtime_ns == d_st.st_mtime_ns:
+                        continue
                 if dst.exists() or dst.is_symlink():
                     dst.unlink()
                 shutil.copy2(lib, dst, follow_symlinks=False)
@@ -208,11 +242,11 @@ def stage_data_tree(src_data_dir: Path, dst_dir: Path, *, create_portable_marker
     ):
         (dst_data / sub).mkdir(parents=True, exist_ok=True)
     if create_portable_marker:
-        (dst_dir / "portable.txt").write_text("portable\n", encoding="utf-8")
+        (dst_dir / "ass.tag").write_text("portable\n", encoding="utf-8")
 
 
 def stage_portable_launchers(dst_dir: Path, *, is_windows: bool) -> None:
-    """Create root ass.sh / ass.cmd launcher scripts that forward ass.args + CLI args to bin/ass."""
+    """Create root ass.sh / ass.cmd launcher scripts forwarding ass.args + CLI args to bin/ass-launcher (or bin/ass)."""
     if is_windows:
         cmd_path = dst_dir / "ass.cmd"
         cmd_path.write_text(
@@ -225,7 +259,9 @@ def stage_portable_launchers(dst_dir: Path, *, is_windows: bool) -> None:
             "        if not \"%%~A\"==\"\" set \"EXTRA_ARGS=!EXTRA_ARGS! %%A\"\r\n"
             "    )\r\n"
             ")\r\n"
-            "\"%ROOT%bin\\ass.exe\" %EXTRA_ARGS% %*\r\n"
+            "set \"BIN=%ROOT%bin\\ass-launcher.exe\"\r\n"
+            "if not exist \"%BIN%\" set \"BIN=%ROOT%bin\\ass.exe\"\r\n"
+            "\"%BIN%\" %EXTRA_ARGS% %*\r\n"
             "exit /b %ERRORLEVEL%\r\n",
             encoding="utf-8",
         )
@@ -246,7 +282,9 @@ def stage_portable_launchers(dst_dir: Path, *, is_windows: bool) -> None:
             "        EXTRA_ARGS+=($line)\n"
             "    done < \"$ROOT/ass.args\"\n"
             "fi\n"
-            "exec \"$ROOT/bin/ass\" \"${EXTRA_ARGS[@]}\" \"$@\"\n",
+            "BIN=\"$ROOT/bin/ass-launcher\"\n"
+            "[[ -x \"$BIN\" ]] || BIN=\"$ROOT/bin/ass\"\n"
+            "exec \"$BIN\" \"${EXTRA_ARGS[@]}\" \"$@\"\n",
             encoding="utf-8",
         )
         sh_path.chmod(0o755)

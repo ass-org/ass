@@ -15,6 +15,7 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import argparse
 import concurrent.futures
 import fnmatch
@@ -27,20 +28,24 @@ import subprocess
 import sys
 import tarfile
 import time
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-if sys.version_info < (3, 11):
-    print("Python 3.11+ is needed, sorry.", file=sys.stderr)
-    sys.exit(1)
-
+logger = logging.getLogger(__name__)
 ROOT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT_DIR / "scripts"))
+
+if sys.version_info < (3, 9):
+    logger.error("Python 3.9+ is needed, sorry.")
+    sys.exit(1)
+if sys.version_info < (3, 11):
+    import tomli as tomllib
+else:
+    import tomllib
+
 WORKSPACE_DIR = ROOT_DIR.parent
 DEFAULT_CONFIG = ROOT_DIR / "meta" / "remote.toml"
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -349,6 +354,32 @@ def run_manage_via_gui_runner(
     _ssh_run(host, remote_cmd)
 
 
+def kill_via_gui_runner(host: RemoteHost) -> None:
+    if not host.gui_runner_port:
+        raise RuntimeError(
+            f"Host '{host.name}' has no 'gui_runner_port' configured in meta/remote.toml."
+        )
+    payload = json.dumps({"control": "kill"})
+    client_py = (
+        "import json, socket, sys; "
+        f"s = socket.create_connection(('127.0.0.1', {host.gui_runner_port}), timeout=10); "
+        "s.settimeout(15); "
+        f"s.sendall(({payload!r} + '\\n').encode('utf-8')); "
+        "buf = b''; "
+        "\nwhile not buf.endswith(b'\\n'):\n"
+        " c = s.recv(65536)\n"
+        " if not c: break\n"
+        " buf += c\n"
+        "s.close(); "
+        "r = json.loads(buf.decode('utf-8')); "
+        "sys.stdout.write(r.get('stdout', '')); "
+        "sys.stderr.write(r.get('stderr', '')); "
+        "sys.exit(int(r.get('rc', 1)))"
+    )
+    remote_cmd = f"{shlex.quote(host.python)} -c {shlex.quote(client_py)}"
+    _ssh_run(host, remote_cmd)
+
+
 def run_manage(
     host: RemoteHost,
     action: str,
@@ -421,6 +452,21 @@ def fetch_artifacts(host: RemoteHost) -> None:
     _fetch_remote_dir(host, f"{host.workspace}/artifacts", WORKSPACE_DIR / "artifacts")
 
 
+def fetch_captures(host: RemoteHost, build_type: str = "Debug") -> None:
+    os_build_dirs = {
+        "linux": "build-lin",
+        "darwin": "build-mac",
+        "win32": "build-win",
+    }
+    if host.container == "steamrt4":
+        bdir = "build-steamrt4"
+    else:
+        bdir = os_build_dirs.get(host.os_name, "build-lin")
+    remote_cap = f"{host.workspace}/ass-desktop/{bdir}/{build_type}/data/captures"
+    local_dst = WORKSPACE_DIR / "artifacts" / f"captures-{host.name}"
+    _fetch_remote_dir(host, remote_cap, local_dst, check=False)
+
+
 def run_functional_tests(
     cfg: RemoteConfig,
     host: RemoteHost,
@@ -433,7 +479,7 @@ def run_functional_tests(
         if host.os_name == "win32":
             ass_bin = f"{host.workspace}/ass-desktop/build-win/out/{btype}/ass.exe"
         elif host.os_name == "darwin":
-            ass_bin = f"{host.workspace}/ass-desktop/build-mac/{btype}/ass"
+            ass_bin = f"{host.workspace}/ass-desktop/build-mac/build/{btype}/ass"
         else:
             ass_bin = f"{host.workspace}/ass-desktop/build-lin/{btype}/ass"
         extra_args = ["--ass-bin", ass_bin, *extra_args]
@@ -520,12 +566,13 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", metavar="<command>")
 
     p_sync = sub.add_parser("sync", help="One-way sync local workspace (with --delete) to host(s)")
-    p_sync.add_argument("projects", nargs="*", default=[], help="Projects to sync (plus 'ass'). Omit for the host's sync_projects default (remote.toml), 'all' for everything")
+    p_sync.add_argument("projects", nargs="*", default=[],
+                        help="Projects to sync (plus 'ass'). Omit for the host's sync_projects default (remote.toml), 'all' for everything")
     p_sync.add_argument("--exclude-projects", nargs="+", default=None, help="Exclude these projects from sync")
 
     forwarded_actions = (
         "build", "bundle", "clean", "docs", "doctor", "install",
-        "lint", "package", "profile", "qa", "setup", "test",
+        "lint", "package", "profile", "qa", "setup", "specs", "test",
     )
     for act in forwarded_actions:
         p_act = sub.add_parser(act, help=f"Forward 'manage.py {act}' to host(s)")
@@ -555,6 +602,10 @@ def main() -> None:
     p_ft.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to run_functional_tests.py")
 
     sub.add_parser("fetch-artifacts", help="Fetch remote artifacts/ into local workspace artifacts/")
+    p_fc = sub.add_parser("fetch-captures", help="Fetch conventional desktop data/captures/ into local artifacts/captures-<host>/")
+    p_fc.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
+
+    sub.add_parser("gui-kill", help="Kill active child process tree(s) spawned by remote gui_runner.py")
 
     p_cmd = sub.add_parser("cmd", help="Run an arbitrary shell command on a host (with its configured env)")
     p_cmd.add_argument("remote_args", nargs=argparse.REMAINDER, help="Command to execute on remote host")
@@ -662,6 +713,15 @@ def main() -> None:
 
     if args.command == "fetch-artifacts":
         _execute_across_hosts(_resolve_hosts(cfg, args.host), fetch_artifacts, args.parallel)
+        return
+
+    if args.command == "fetch-captures":
+        bt = args.build_type or cfg.default_build_type
+        _execute_across_hosts(_resolve_hosts(cfg, args.host), lambda h: fetch_captures(h, bt), args.parallel)
+        return
+
+    if args.command == "gui-kill":
+        _execute_across_hosts(_resolve_hosts(cfg, args.host), kill_via_gui_runner, args.parallel)
         return
 
     if args.command == "cmd":

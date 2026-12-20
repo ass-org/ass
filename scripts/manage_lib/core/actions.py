@@ -21,6 +21,7 @@ import sys
 import urllib.error
 from pathlib import Path
 
+
 from ..builders.build_helpers import get_project_install_dir
 from ..core.dispatch import dispatch_build_to_projects, dispatch_to_projects, should_use_prebuilt
 from ..ass.externals import setup_externals
@@ -98,133 +99,10 @@ def do_verify(context: AppContext) -> None:
 
 
 def do_docs(context: AppContext) -> None:
-    """Generate Doxygen API documentation for public (ass-sdk) and internal (ass-desktop, ass-tx) APIs."""
-    doxygen_bin = shutil.which("doxygen")
-    if not doxygen_bin:
-        raise FileNotFoundError("doxygen not found in PATH; install doxygen to generate API docs.")
-    import tempfile
-    import tomllib
+    """Generate Doxygen API documentation and MkDocs Material static site (delegates to manage_lib.ass.docs)."""
+    from ..ass.docs import run_docs
 
-    ws = context.paths.workspace_dir
-    docs_cfg_path = ws / "ass" / "meta" / "docs.toml"
-    docs_cfg = {}
-    if docs_cfg_path.is_file():
-        with open(docs_cfg_path, "rb") as f:
-            docs_cfg = tomllib.load(f)
-    exclude_patterns: list[str] = docs_cfg.get("exclude_patterns", ["*/third_party/*"])
-    exclude_line = f"EXCLUDE_PATTERNS = {' '.join(f'\"{p}\"' for p in exclude_patterns)}\n" if exclude_patterns else ""
-    theme_cfg = docs_cfg.get("doxygen_awesome_css", {})
-    dl_dir = ws / "ass" / "download"
-    doxy_ver = theme_cfg.get("version", "2.5.0")
-    doxy_theme_dir = dl_dir / f"doxygen-awesome-css-v{doxy_ver}"
-    awesome_css = doxy_theme_dir / "doxygen-awesome.css"
-    sidebar_css = doxy_theme_dir / "doxygen-awesome-sidebar-only.css"
-    if theme_cfg.get("download_url") and not (awesome_css.is_file() and sidebar_css.is_file()):
-        archive = dl_dir / f"doxygen-awesome-css-v{doxy_ver}.tar.gz"
-        download_file(theme_cfg["download_url"], archive, sha256=theme_cfg.get("sha256", ""))
-        extract_archive(archive, doxy_theme_dir, strip_root=True)
-    extra_stylesheets = [str(p) for p in (awesome_css, sidebar_css) if p.is_file()]
-    theme_lines = (
-        "GENERATE_TREEVIEW = YES\n"
-        "DISABLE_INDEX = NO\n"
-        "FULL_SIDEBAR = NO\n"
-        "HTML_COLORSTYLE = LIGHT\n"
-    )
-    if extra_stylesheets:
-        theme_lines += f"HTML_EXTRA_STYLESHEET = {' '.join(f'\"{p}\"' for p in extra_stylesheets)}\n"
-    target = context.options.project
-    docs_root = context.paths.artifacts_dir / "docs"
-    specs: list[tuple[str, str, Path, list[Path]]] = [
-        ("sdk", "ASS Public SDK API", docs_root / "sdk",
-         [ws / "ass-sdk" / "include", ws / "ass-desktop" / "include", ws / "ass-sdl" / "forksdl" / "include"]),
-        ("desktop", "ASS Desktop Internal API", docs_root / "desktop",
-         [ws / "ass-desktop" / "src"]),
-        ("tx", "ASS TX Internal API", docs_root / "tx",
-         [ws / "ass-tx" / "src", ws / "ass-tx" / "platform"]),
-    ]
-    sdk_tag = docs_root / "sdk" / "ass-sdk.tag"
-    from .file_classes import collect_excluded_files, load_class_patterns
-    generated_sections: list[tuple[str, str]] = []
-    for name, title, out_dir, inputs in specs:
-        if target not in ("all", name):
-            continue
-        existing = [str(p) for p in inputs if p.is_dir()]
-        excluded_files: list[str] = []
-        for inp in inputs:
-            if not inp.is_dir():
-                continue
-            proj_dir = ws / inp.relative_to(ws).parts[0]
-            pats = load_class_patterns(ws, proj_dir, {"third_party", "generated"})
-            excluded_files.extend(str(f) for f in collect_excluded_files(inp, pats, base_dir=proj_dir))
-        per_target_exclude = f"EXCLUDE = {' '.join(f'\"{p}\"' for p in excluded_files)}\n" if excluded_files else ""
-        if not existing:
-            continue
-        mainpage = ws / f"ass-{name}" / "docs" / "index.md"
-        mainpage_lines = ""
-        if mainpage.is_file():
-            existing.append(str(mainpage))
-            mainpage_lines = f"USE_MDFILE_AS_MAINPAGE = \"{mainpage}\"\n"
-        tag_lines = ""
-        if name == "sdk":
-            tag_lines = f"GENERATE_TAGFILE = \"{sdk_tag}\"\n"
-        elif sdk_tag.is_file():
-            tag_lines = f"TAGFILES = \"{sdk_tag}=../sdk\"\n"
-        if out_dir.is_dir():
-            shutil.rmtree(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        doxyfile = (
-            f"PROJECT_NAME = \"{title}\"\n"
-            f"OUTPUT_DIRECTORY = \"{out_dir}\"\n"
-            "HTML_OUTPUT = .\n"
-            f"INPUT = {' '.join(f'\"{p}\"' for p in existing)}\n"
-            f"{mainpage_lines}"
-            f"{tag_lines}"
-            "RECURSIVE = YES\n"
-            "FILE_PATTERNS = *.h *.hpp *.c *.cpp\n"
-            "EXTRACT_ALL = YES\n"
-            "EXTRACT_STATIC = YES\n"
-            f"{exclude_line}"
-            f"{per_target_exclude}"
-            "GENERATE_HTML = YES\n"
-            f"{theme_lines}"
-            "GENERATE_LATEX = NO\n"
-            "QUIET = YES\n"
-            "ALIASES += \"thread=\\par Threading:\" \"ownership=\\par Ownership:\" \"threadsafety=\\par Thread Safety:\"\n"
-        )
-        with tempfile.NamedTemporaryFile("w", suffix=".Doxyfile", delete=False, encoding="utf-8") as tf:
-            tf.write(doxyfile)
-            cfg_path = Path(tf.name)
-        try:
-            run_cmd(ws / "ass", [doxygen_bin, str(cfg_path)])
-            generated_sections.append((name, title))
-            logger.info(f"[docs] Generated {title} -> {out_dir / 'index.html'}")
-        finally:
-            cfg_path.unlink(missing_ok=True)
-
-    if generated_sections:
-        ref_proj = context.manifest.projects.get("desktop") or next(iter(context.manifest.projects.values()))
-        rev = git_exact_tag(ws / "ass") or ref_proj.rev
-        links = "\n".join(
-            f'    <li><a href="{name}/index.html">{title}</a></li>'
-            for name, title in generated_sections
-        )
-        (docs_root / "index.html").write_text(
-            f"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
-            f"  <meta charset=\"utf-8\">\n"
-            f"  <title>ASS API Documentation ({rev})</title>\n"
-            f"  <style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:3rem auto;padding:0 1rem;line-height:1.6}}a{{color:#0969da}}</style>\n"
-            f"</head>\n<body>\n"
-            f"  <h1>ASS API Documentation ({rev})</h1>\n"
-            f"  <ul>\n{links}\n  </ul>\n"
-            f"</body>\n</html>\n",
-            encoding="utf-8",
-        )
-        if target == "all":
-            artifact_name = f"ass-{rev}-docs.zip"
-            out_zip = context.paths.artifacts_dir / artifact_name
-            ensure_artifact_destination(out_zip, overwrite=True)
-            create_zip_archive(docs_root, out_zip)
-            print(f"ARTIFACT={artifact_name}")
+    run_docs(context)
 
 
 def do_package(context: AppContext) -> None:
@@ -239,6 +117,13 @@ def do_profile(context: AppContext) -> None:
     from ..quality.profiler import run_profile
 
     run_profile(context)
+
+
+def do_debug(context: AppContext) -> None:
+    """Launch target under a native debugger (gdb/lldb) or RenderDoc/Metal GPU capture."""
+    from ..quality.debugger import run_debug
+
+    run_debug(context)
 
 
 def do_qa(context: AppContext) -> None:
@@ -268,136 +153,20 @@ def do_qa(context: AppContext) -> None:
             sys.exit(rc)
 
 
+def do_specs(context: AppContext) -> None:
+    """Validate ass/specs requirements, print matrix, or analyze git diff impact."""
+    from ..quality.specs import run_specs
+
+    rc = run_specs(context)
+    if rc != 0:
+        sys.exit(rc)
+
+
 def do_lint(context: AppContext) -> None:
-    opts = context.options
-    if getattr(opts, "abi", False):
-        ws = context.paths.workspace_dir
-        sdk_inc = ws / "ass-sdk" / "include"
-        sdk_stub = ws / "ass-sdk" / "stub"
-        headers = sorted(sdk_inc.glob("*.h")) if sdk_inc.is_dir() else []
-        defs = sorted(sdk_stub.glob("*.def")) if sdk_stub.is_dir() else []
-        print(f"[ass] ABI inventory: {len(headers)} public header(s), {len(defs)} .def export file(s)")
-        return
-    if getattr(opts, "install_hooks", False):
-        ass_manage = context.paths.workspace_dir / "ass" / "manage.py"
-        repos = [context.paths.workspace_dir / "ass"] + [
-            context.paths.workspace_dir / get_project_dirname(p.name)
-            for p in context.manifest.resolve_order("all", build_only=False)
-        ]
-        for repo in repos:
-            hooks_dir = repo / ".git" / "hooks"
-            if not hooks_dir.is_dir():
-                continue
-            proj_arg = "ass" if repo.name == "ass" else repo.name.removeprefix("ass-")
-            hook_path = hooks_dir / "pre-commit"
-            hook_path.write_text(
-                f"#!/usr/bin/env bash\nset -euo pipefail\nexec python3 {ass_manage} lint {proj_arg} --licenses --vulture --clang-format --staged\n",
-                encoding="utf-8",
-            )
-            hook_path.chmod(0o755)
-            logger.info(f"[lint] Installed pre-commit hook -> {hook_path}")
-        return
+    """Run workspace linters, ABI inventory, and pre-commit hook setup (delegates to manage_lib.ass.lint)."""
+    from ..ass.lint import run_lint
 
-    run_all = not any((opts.cppcheck, opts.clang_tidy, opts.clang_format, opts.vulture, opts.licenses))
-    target = opts.project
-    ass_dir = context.paths.workspace_dir / "ass"
-    target_dirs = (
-        [context.paths.workspace_dir / "ass"]
-        + [
-            context.paths.workspace_dir / get_project_dirname(p.name)
-            for p in context.manifest.resolve_order("all", build_only=False)
-            if (context.paths.workspace_dir / get_project_dirname(p.name)).is_dir()
-        ]
-        if target == "all"
-        else [context.paths.workspace_dir / ("ass" if target == "ass" else get_project_dirname(target))]
-    )
-
-    if run_all or opts.cppcheck:
-        if shutil.which("cppcheck"):
-            for d in target_dirs:
-                src_subdirs = [str(d / sub) for sub in ("src", "include", "platform", "mods") if (d / sub).is_dir()]
-                if src_subdirs:
-                    run_cmd(d, ["cppcheck", "--enable=warning", "--suppress=normalCheckLevelMaxBranches", "--quiet", *src_subdirs])
-        elif opts.cppcheck:
-            raise FileNotFoundError("cppcheck not found in PATH")
-        else:
-            logger.warning("[lint] cppcheck not found; skipping.")
-
-    if run_all or opts.clang_tidy:
-        if shutil.which("clang-tidy"):
-            for d in target_dirs:
-                cc_json = d / "build-lin" / opts.build_type / "compile_commands.json"
-                if cc_json.is_file():
-                    c_files = [str(p) for p in (d / "src").rglob("*.c")] if (d / "src").is_dir() else []
-                    if c_files:
-                        ct_cmd: list[str | Path] = ["clang-tidy", "--quiet", "-p", str(cc_json.parent)]
-                        if (d / "src" / "engine" / "ass_pch.h").is_file():
-                            ct_cmd.append(f"--extra-arg=-I{d / 'src' / 'engine'}")
-                        ct_cmd.extend(c_files)
-                        run_cmd(d, ct_cmd)
-        elif opts.clang_tidy:
-            raise FileNotFoundError("clang-tidy not found in PATH")
-        else:
-            logger.warning("[lint] clang-tidy not found; skipping.")
-
-    if run_all or opts.clang_format:
-        if shutil.which("clang-format"):
-            for d in target_dirs:
-                if not opts.clang_format and not (d / ".clang-format").is_file():
-                    continue
-                if getattr(opts, "staged", False) and (d / ".git").exists():
-                    res = subprocess.run(
-                        ["git", "-C", str(d), "diff", "--cached", "--name-only", "--diff-filter=ACM", "-z"],
-                        capture_output=True,
-                        check=True,
-                    )
-                    c_files = [
-                        str(d / rel)
-                        for rel in res.stdout.decode("utf-8", errors="replace").split("\0")
-                        if rel and Path(rel).suffix.lower() in (".c", ".h", ".cpp", ".hpp") and (d / rel).is_file()
-                    ]
-                else:
-                    c_files = [
-                        str(p)
-                        for sub in ("src", "include", "platform", "mods")
-                        if (d / sub).is_dir()
-                        for p in (d / sub).rglob("*")
-                        if p.suffix.lower() in (".c", ".h", ".cpp", ".hpp")
-                    ]
-                if c_files:
-                    run_cmd(d, ["clang-format", "--dry-run", "--Werror", *c_files])
-        elif opts.clang_format:
-            raise FileNotFoundError("clang-format not found in PATH")
-        else:
-            logger.warning("[lint] clang-format not found; skipping.")
-
-    if run_all or opts.vulture:
-        if shutil.which("vulture"):
-            py_targets = [str(d / "scripts") for d in target_dirs if (d / "scripts").is_dir()]
-            if (ass_dir / "manage.py").is_file() and (target == "all" or target == "ass"):
-                py_targets += [str(ass_dir / "manage.py"), str(ass_dir / "remote.py")]
-            if py_targets:
-                import tomllib
-                lint_toml = ass_dir / "meta" / "lint.toml"
-                ignore_names = []
-                if lint_toml.is_file():
-                    with lint_toml.open("rb") as lf:
-                        ignore_names = tomllib.load(lf).get("vulture", {}).get("ignore_names", [])
-                vulture_cmd: list[str | Path] = ["vulture"]
-                if ignore_names:
-                    vulture_cmd += ["--ignore-names", ",".join(ignore_names)]
-                vulture_cmd.extend(py_targets)
-                run_cmd(ass_dir, vulture_cmd)
-        elif opts.vulture:
-            raise FileNotFoundError("vulture not found in PATH")
-        else:
-            logger.warning("[lint] vulture not found; skipping.")
-
-    if run_all or opts.licenses:
-        from ..quality.license_headers import check_license_headers
-        rc = check_license_headers(target_dirs, check_only=True)
-        if rc != 0:
-            sys.exit(rc)
+    run_lint(context)
 
 
 def do_codesign(context: AppContext) -> None:
@@ -430,7 +199,7 @@ def do_doctor(context: AppContext) -> None:
         if context.host.sys_platform != "linux":
             logger.warning("[ass] --dev checks are currently only targeted at Linux.")
         else:
-            for dev_tool in ("doxygen", "clang-tidy", "clang-format", "cppcheck", "shellcheck", "ruff"):
+            for dev_tool in ("doxygen", "mkdocs", "clang-tidy", "clang-format", "cppcheck", "shellcheck", "ruff"):
                 tpath = shutil.which(dev_tool)
                 if tpath:
                     logger.info(f"[ass] [dev] {dev_tool} found: {tpath}")
@@ -508,7 +277,7 @@ def do_setup(context: AppContext) -> None:
                     )
                     ball_url = f"{proj.ball_base}{ball_rel}{ext}"
                     archive_path = (
-                        context.paths.workspace_dir / "ass" / "download" / ball_url.rsplit("/", 1)[-1]
+                        context.paths.workspace_dir / "download" / ball_url.rsplit("/", 1)[-1]
                     )
                     try:
                         download_file(ball_url, archive_path)
@@ -634,7 +403,17 @@ def do_bundle(context: AppContext) -> None:
         return
 
     if target == "all":
-        raise RuntimeError("Unsupported 'all' for bundle without --source-only-bundle")
+        ordered = context.manifest.resolve_order("all", build_only=True)
+        for proj in ordered:
+            if not proj.distributable:
+                continue
+            saved_proj = context.options.project
+            context.options.project = proj.name
+            try:
+                do_bundle(context)
+            finally:
+                context.options.project = saved_proj
+        return
 
     ref_proj = context.manifest.projects[target]
     if not ref_proj.distributable:

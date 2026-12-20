@@ -1,6 +1,18 @@
 # Shared external prebuilt dependencies for ASS.
 # Staged by `manage.py setup` into prebuilt/external/<os>/<lib>.
 
+[sdl3_image]
+version = "3.4.10"
+license = "Zlib"
+project_home = "https://github.com/libsdl-org/SDL_image"
+projects = ["desktop"]
+linux_url = "https://ass-project.org/mirror/libs/SDL3_image-3.4.10.tar.gz"
+linux_sha256 = "081f583c499b34e0b573d84b7e13cdb6f74328eb35510e1a38504f22a20f7ebb"
+darwin_url = "https://ass-project.org/mirror/libs/SDL3_image-3.4.10.dmg"
+darwin_sha256 = "7143c92f9ba8d350f039bc562b2bbcb0176d004723ed5d2099a1dc1888e417da"
+win32_url = "https://ass-project.org/mirror/libs/SDL3_image-devel-3.4.10-VC.zip"
+win32_sha256 = "fbade31d0f0f4ed6ddd147e1a82ef3ca15153e5a301f898fa37137fb84929716"
+
 [sdl3_shadercross]
 version = "3.0.0"
 license = "Zlib"
@@ -12,3 +24,39 @@ darwin_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-darwin-
 darwin_sha256 = "d9bbb2397580c18e48ff4a2840f3045351d81ef1b31ba75ca7792f0d032e4586"
 win32_url = "https://ass-project.org/mirror/libs/SDL3_shadercross-3.0.0-windows-VC-x64.zip"
 win32_sha256 = "0d18cb29591e1c816d9a7b5f5cb8972b3e657c6953cdeae0180f73ad9d901f61"
+
+[tracy]
+version = "0.11.1"
+license = "BSD-3-Clause"
+project_home = "https://github.com/wolfpld/tracy"
+auto_setup = false
+download_url = "https://ass-project.org/mirror/tools/tracy-v0.11.1.tar.gz"
+
+[cmake]
+version = "3.31.6"
+license = "BSD-3-Clause"
+project_home = "https://cmake.org"
+auto_setup = false
+linux_url = "https://ass-project.org/mirror/tools/cmake-3.31.6-linux-x86_64.tar.gz"
+darwin_url = "https://ass-project.org/mirror/tools/cmake-3.31.6-macos-universal.tar.gz"
+win32_url = "https://ass-project.org/mirror/tools/cmake-3.31.6-windows-x86_64.zip"
+
+[harfbuzz]
+version = "10.2.0"
+license = "MIT"
+project_home = "https://github.com/harfbuzz/harfbuzz"
+projects = ["desktop"]
+darwin_url = "https://ass-project.org/mirror/libs/harfbuzz-10.2.0.tar.xz"
+darwin_sha256 = "620e3468faec2ea8685d32c46a58469b850ef63040b3565cde05959825b48227"
+win32_url = "https://ass-project.org/mirror/libs/harfbuzz-10.2.0.tar.xz"
+win32_sha256 = "620e3468faec2ea8685d32c46a58469b850ef63040b3565cde05959825b48227"
+
+[fribidi]
+version = "1.0.16"
+license = "LGPL-2.1-or-later"
+project_home = "https://github.com/fribidi/fribidi"
+projects = ["desktop"]
+darwin_url = "https://ass-project.org/mirror/libs/fribidi-1.0.16.tar.xz"
+darwin_sha256 = "1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c"
+win32_url = "https://ass-project.org/mirror/libs/fribidi-1.0.16.tar.xz"
+win32_sha256 = "1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c"

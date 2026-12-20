@@ -28,7 +28,7 @@ _ass_manage_py() {
         cword=$COMP_CWORD
     }
 
-    local actions="build bundle clean codesign docs doctor install lint package profile qa setup test tree verify version"
+    local actions="build bundle clean codesign debug docs doctor install lint package profile qa setup specs test tree verify version"
     local global_opts="-h --help -v --verbose"
 
     local action=""
@@ -72,7 +72,7 @@ _ass_manage_py() {
                 opts+=" --dist --from-source --repos-only --sync"
                 ;;
             build)
-                opts+=" --dist --from-source --build-type --jobs --configure-only --sanitize --tracy"
+                opts+=" --dist --from-source --build-type --jobs --configure-only --use-ide --sanitize --tracy"
                 ;;
             install|codesign|clean|version)
                 opts+=" --dist --install-prefix"
@@ -87,10 +87,13 @@ _ass_manage_py() {
                 opts+=" --dist --from-source --clean --without-gpu"
                 ;;
             lint)
-                opts+=" --clang-format --clang-tidy --cppcheck --vulture --licenses --abi --staged --install-hooks"
+                opts+=" --clang-format --clang-tidy --cppcheck --vulture --ruff --licenses --abi --staged --install-hooks"
                 ;;
             qa)
                 opts+=" --sbom --spdx --sloccount --wide --details"
+                ;;
+            specs)
+                opts+=" --check --matrix --impact --staged --ai-prompt --out"
                 ;;
             package)
                 opts+=" --debian --ubuntu --fedora --arch --gentoo --opensuse --alpine --distro-version --pkg-version"
@@ -98,17 +101,28 @@ _ass_manage_py() {
             profile)
                 opts+=" --perf --tracy --freq --out --build-type"
                 ;;
+            debug)
+                opts+=" --renderdoc --gdb --lldb --build-type"
+                ;;
             doctor)
                 opts+=" --dist --skip-build-checks --dev"
+                ;;
+            docs)
+                opts+=" --serve"
                 ;;
         esac
         COMPREPLY=($(compgen -W "$opts" -- "$cur"))
         return 0
     fi
 
+    if [[ "$action" == "docs" ]]; then
+        COMPREPLY=($(compgen -W "all mkdocs doxygen sdk desktop tx" -- "$cur"))
+        return 0
+    fi
+
     local projects
     projects="$(_ass_manifest_projects) all"
-    if [[ "$action" == "lint" || "$action" == "qa" || "$action" == "package" ]]; then
+    if [[ "$action" == "lint" || "$action" == "qa" || "$action" == "package" || "$action" == "specs" ]]; then
         projects+=" ass"
     fi
     COMPREPLY=($(compgen -W "$projects" -- "$cur"))

@@ -14,11 +14,11 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 import argparse
-
 
 class DepKind(str, Enum):
     HEADERS = "headers"

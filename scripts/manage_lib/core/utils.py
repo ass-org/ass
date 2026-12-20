@@ -14,6 +14,7 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import fnmatch
 import hashlib
 import logging
@@ -21,6 +22,7 @@ import os
 import platform
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -75,7 +77,13 @@ def get_project_dirname(project_name: str) -> str:
     return f"ass-{project_name}"
 
 
-def run_cmd(cwd: Path, cmd: list[str | Path], *, capture: bool = False, env: dict[str, str] | None = None) -> str:
+def run_cmd(
+    cwd: Path,
+    cmd: list[str | Path],
+    *,
+    capture: bool = False,
+    env: dict[str, str] | None = None
+) -> str:
     cmd_str = [str(c) for c in cmd]
     logger.info(f"[{cwd.name}] $ {shlex.join(cmd_str)}")
     res = subprocess.run(cmd_str, cwd=cwd, env=env, capture_output=capture, text=True, check=True)
@@ -196,14 +204,41 @@ def extract_archive(archive: Path, dest_dir: Path, *, strip_root: bool = False) 
     """Extract a .zip or .tar.* archive into dest_dir, optionally stripping a single top-level directory."""
     is_zip = archive.suffix.lower() == ".zip"
 
+    def _validate_entry(target_dir: Path, name: str, link_target: str | None = None) -> None:
+        # 1. Vérifier que l'entrée elle-même reste dans target_dir
+        member_path = (target_dir / name).resolve()
+        if not member_path.is_relative_to(target_dir):
+            raise ValueError(f"Path Traversal attempt detected: {name}")
+
+        # 2. Si c'est un lien (symbolique ou physique), vérifier sa destination
+        if link_target is not None:
+            link_path = Path(link_target)
+            if link_path.is_absolute():
+                raise ValueError(f"Absolute symlink not allowed: {name} -> {link_target}")
+
+            # Résolution relative au dossier parent du lien dans l'archive
+            resolved_target = (member_path.parent / link_path).resolve()
+            if not resolved_target.is_relative_to(target_dir):
+                raise ValueError(f"Symlink escapes extraction root: {name} -> {link_target}")
+
     def _extract_to(target: Path) -> None:
         target.mkdir(parents=True, exist_ok=True)
+        target_dir = target.resolve()
+
         if is_zip:
             with zipfile.ZipFile(archive, "r") as zf:
-                zf.extractall(target)
+                for info in zf.infolist():
+                    # Sous Unix, les permissions sont dans les 16 bits de poids fort de external_attr
+                    is_symlink = stat.S_ISLNK(info.external_attr >> 16)
+                    link_target = zf.read(info).decode("utf-8") if is_symlink else None
+                    _validate_entry(target_dir, info.filename, link_target)
+                zf.extractall(target_dir)
         else:
             with tarfile.open(archive, "r:*") as tf:
-                tf.extractall(target, filter="tar")
+                for member in tf.getmembers():
+                    link_target = member.linkname if (member.issym() or member.islnk()) else None
+                    _validate_entry(target_dir, member.name, link_target)
+                tf.extractall(target_dir)
 
     if not strip_root:
         _extract_to(dest_dir)
@@ -219,11 +254,17 @@ def extract_archive(archive: Path, dest_dir: Path, *, strip_root: bool = False) 
         shutil.copytree(src_root, dest_dir, symlinks=True)
 
 
-def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | None = None) -> None:
+def create_zip_archive(
+    src_dir: Path,
+    out_zip: Path,
+    ignore_dirs: set[str] | None = None,
+    include_root: bool = True,
+) -> None:
     """Create a portable .zip archive from one directory, preserving Unix symlinks and permissions."""
     if ignore_dirs is None:
         ignore_dirs = set()
     out_zip.parent.mkdir(parents=True, exist_ok=True)
+    root_prefix = Path(src_dir.name) if include_root else Path()
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for root, dirs, files in os.walk(src_dir, followlinks=False):
             kept_dirs = []
@@ -232,7 +273,7 @@ def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | Non
                     continue
                 dpath = Path(root) / d
                 if dpath.is_symlink():
-                    arcname = (Path(src_dir.name) / dpath.relative_to(src_dir)).as_posix()
+                    arcname = (root_prefix / dpath.relative_to(src_dir)).as_posix()
                     zi = zipfile.ZipInfo(arcname)
                     zi.create_system = 3
                     zi.external_attr = (0o120777 << 16)
@@ -242,7 +283,7 @@ def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | Non
             dirs[:] = kept_dirs
             for fname in sorted(files):
                 fpath = Path(root) / fname
-                arcname = (Path(src_dir.name) / fpath.relative_to(src_dir)).as_posix()
+                arcname = (root_prefix / fpath.relative_to(src_dir)).as_posix()
                 if fpath.is_symlink():
                     zi = zipfile.ZipInfo(arcname)
                     zi.create_system = 3
@@ -252,28 +293,51 @@ def create_zip_archive(src_dir: Path, out_zip: Path, ignore_dirs: set[str] | Non
                     zf.write(fpath, arcname)
 
 
+def _populate_tar_archive(tf: tarfile.TarFile, src_dir: Path, ignore_dirs: set[str]) -> None:
+    """Walk src_dir and append entries to an open TarFile, preserving symlinks."""
+    for root, dirs, files in os.walk(src_dir, followlinks=False):
+        kept_dirs = []
+        for d in sorted(dirs):
+            if d in ignore_dirs:
+                continue
+            dpath = Path(root) / d
+            if dpath.is_symlink():
+                arcname = (Path(src_dir.name) / dpath.relative_to(src_dir)).as_posix()
+                tf.add(dpath, arcname=arcname, recursive=False)
+            else:
+                kept_dirs.append(d)
+        dirs[:] = kept_dirs
+        for fname in sorted(files):
+            fpath = Path(root) / fname
+            arcname = (Path(src_dir.name) / fpath.relative_to(src_dir)).as_posix()
+            tf.add(fpath, arcname=arcname, recursive=False)
+
+
 def create_tar_xz_archive(src_dir: Path, out_tar_xz: Path, ignore_dirs: set[str] | None = None) -> None:
-    """Create a .tar.xz archive from one directory, preserving file and directory symlinks."""
+    """Create a .tar.xz archive from one directory, using multithreaded `xz -T0 -4` when available."""
     if ignore_dirs is None:
         ignore_dirs = set()
     out_tar_xz.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(out_tar_xz, "w:xz") as tf:
-        for root, dirs, files in os.walk(src_dir, followlinks=False):
-            kept_dirs = []
-            for d in sorted(dirs):
-                if d in ignore_dirs:
-                    continue
-                dpath = Path(root) / d
-                if dpath.is_symlink():
-                    arcname = (Path(src_dir.name) / dpath.relative_to(src_dir)).as_posix()
-                    tf.add(dpath, arcname=arcname, recursive=False)
-                else:
-                    kept_dirs.append(d)
-            dirs[:] = kept_dirs
-            for fname in sorted(files):
-                fpath = Path(root) / fname
-                arcname = (Path(src_dir.name) / fpath.relative_to(src_dir)).as_posix()
-                tf.add(fpath, arcname=arcname, recursive=False)
+    xz_bin = shutil.which("xz")
+    if xz_bin:
+        cmd = [xz_bin, "-T0", "-4", "-c"]
+        try:
+            with open(out_tar_xz, "wb") as out_f:
+                proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out_f)
+                assert proc.stdin is not None
+                with tarfile.open(fileobj=proc.stdin, mode="w|") as tf:
+                    _populate_tar_archive(tf, src_dir, ignore_dirs)
+                proc.stdin.close()
+                rc = proc.wait()
+                if rc != 0:
+                    raise subprocess.CalledProcessError(rc, cmd)
+            return
+        except Exception:
+            out_tar_xz.unlink(missing_ok=True)
+            raise
+
+    with tarfile.open(out_tar_xz, "w:xz", preset=4) as tf:
+        _populate_tar_archive(tf, src_dir, ignore_dirs)
 
 
 def ensure_artifact_destination(target_path: Path, *, overwrite: bool = False) -> None:
@@ -314,10 +378,7 @@ def ensure_artifact_destination(target_path: Path, *, overwrite: bool = False) -
         sys.exit(1)
 
 
-def resolve_install_root(
-    default_installs_dir: Path,
-    cli_install_prefix: str | None = None,
-) -> Path:
+def resolve_install_root(default_installs_dir: Path, cli_install_prefix: str | None = None) -> Path:
     """
     Resolve the installation root honoring standard packaging conventions:
     1. --install-prefix CLI argument (if provided)

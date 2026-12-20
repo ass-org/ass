@@ -14,11 +14,12 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import importlib.util
 import logging
 import re
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable
 
 from ..core.model import AppContext, ProjectConfig
 from ..core.utils import get_project_dirname
@@ -26,7 +27,7 @@ from ..core.utils import get_project_dirname
 logger = logging.getLogger(__name__)
 
 
-def load_project_hook(project_dir: Path, project_name: str, action_name: str) -> Optional[Callable]:
+def load_project_hook(project_dir: Path, project_name: str, action_name: str) -> Callable | None:
     func_name = f"do_{action_name}"
     hook_file = project_dir / "scripts" / "manage_hooks.py"
     if hook_file.is_file():

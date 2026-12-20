@@ -14,9 +14,9 @@
 #
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
+from __future__ import annotations
 import logging
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -30,6 +30,7 @@ from ..builders.msbuild_gen import generate_msbuild_project
 from ..core.utils import get_project_dirname, resolve_install_root, run_cmd
 from ..core.versioning import generate_project_version
 from ..builders.xcode_gen import generate_xcode_project
+from ..builders.mac_makefile_gen import generate_mac_makefile
 
 logger = logging.getLogger(__name__)
 
@@ -170,20 +171,23 @@ def get_project_install_dir(context: AppContext, proj_name: str) -> Path:
 
 
 def resolve_dep_dir(context: AppContext, dep_name: str) -> Path | None:
-    """Locate a dependency's installed or prebuilt directory."""
-    inst = get_project_install_dir(context, dep_name)
-    if inst.is_dir():
-        return inst
-    pre = context.paths.prebuilt_dir / get_project_dirname(dep_name)
-    if pre.is_dir():
-        return pre
+    """Locate a dependency directory, preferring fresh in-workspace stage/source over install/prebuilt."""
     src = context.paths.workspace_dir / get_project_dirname(dep_name)
     plat_dir = {"linux": "build-lin", "steamrt": "build-steamrt4", "darwin": "build-mac", "win32": "build-win"}.get(
         context.host.sys_platform, "build"
     )
-    for stage in (src / plat_dir / "stage", src / "build" / "stage"):
-        if stage.is_dir():
-            return stage
+    if src.is_dir():
+        for stage in (src / plat_dir / "stage", src / "build" / "stage"):
+            if stage.is_dir() and any(stage.iterdir()):
+                return stage
+        if (src / "include").is_dir():
+            return src
+    inst = get_project_install_dir(context, dep_name)
+    if inst.is_dir() and any(inst.iterdir()):
+        return inst
+    pre = context.paths.prebuilt_dir / get_project_dirname(dep_name)
+    if pre.is_dir() and any(pre.iterdir()):
+        return pre
     if src.is_dir():
         return src
     return None
@@ -267,12 +271,147 @@ def configure_native_project(
         if targets:
             final_targets = target_enricher(context, targets) if target_enricher else targets
             generate_xcode_project(proj_dir, get_project_dirname(proj.name), final_targets)
+            generate_mac_makefile(proj_dir, get_project_dirname(proj.name), final_targets)
     elif plat == "win32":
         if targets:
             final_targets = target_enricher(context, targets) if target_enricher else targets
             generate_msbuild_project(proj_dir, get_project_dirname(proj.name), final_targets)
     else:
         raise RuntimeError(f"Unsupported platform for configure: {plat}")
+
+
+def load_targets(
+    proj_dir: Path,
+    platform: str,
+    *,
+    extra_include_dirs: list[str] | None = None,
+    extra_lib_dirs: list[str] | None = None,
+    extra_ldflags: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build declarative target dicts for a platform from <proj_dir>/meta/targets.toml."""
+    from ..core.toml_compat import tomllib
+
+    toml_path = proj_dir / "meta" / "targets.toml"
+    with toml_path.open("rb") as f:
+        data = tomllib.load(f)
+
+    common = data.get("common", {})
+    common_inc = [*common.get("include_dirs", []), *common.get(f"{platform}_include_dirs", [])]
+    if extra_include_dirs:
+        common_inc.extend(extra_include_dirs)
+
+    result: list[dict[str, Any]] = []
+    for key, tgt in data.get("targets", {}).items():
+        allowed = tgt.get("platforms")
+        if allowed and platform not in allowed:
+            continue
+        kind = tgt.get("kind") or tgt.get("type") or "exe"
+        is_mod = kind == "mod"
+        sources = [
+            *tgt.get("sources", []),
+            *tgt.get(f"{platform}_sources", []),
+            *tgt.get("third_party_sources", []),
+            *tgt.get(f"{platform}_third_party_sources", []),
+        ]
+        inc_dirs = [
+            *common_inc,
+            *tgt.get("include_dirs", []),
+            *tgt.get(f"{platform}_include_dirs", []),
+        ]
+        if is_mod:
+            for mod_inc in ("meta", "../ass-sdk/include"):
+                if mod_inc not in inc_dirs:
+                    inc_dirs.append(mod_inc)
+        entry: dict[str, Any] = {
+            "name": tgt.get("name", key),
+            "kind": kind,
+            "sources": sources,
+            "include_dirs": inc_dirs,
+        }
+        if tgt.get("product_name"):
+            entry["product_name"] = str(tgt["product_name"])
+        if tgt.get("def_file"):
+            entry["def_file"] = str(tgt["def_file"])
+        for field in (
+            "defines",
+            "frameworks",
+            "framework_dirs",
+            "libs",
+            "system_libs",
+            "extra_cflags",
+            "extra_cxxflags",
+            "extra_ldflags",
+            "resources",
+        ):
+            vals = [*tgt.get(field, []), *tgt.get(f"{platform}_{field}", [])]
+            if field == "extra_ldflags" and extra_ldflags and tgt.get("use_extra_ldflags"):
+                vals.extend(extra_ldflags)
+            if vals:
+                entry[field] = vals
+        lib_dirs = [*tgt.get("lib_dirs", []), *tgt.get(f"{platform}_lib_dirs", [])]
+        if extra_lib_dirs and tgt.get("use_extra_lib_dirs"):
+            lib_dirs.extend(extra_lib_dirs)
+        if lib_dirs:
+            entry["lib_dirs"] = lib_dirs
+        if tgt.get("depends_on"):
+            entry["depends_on"] = list(tgt["depends_on"])
+        if tgt.get("link_sdk"):
+            entry["link_sdk"] = True
+        if "link_sdk_stubs" in tgt:
+            stubs_val = tgt["link_sdk_stubs"]
+            if stubs_val:
+                entry["link_sdk_stubs"] = list(stubs_val)
+        elif is_mod:
+            entry["link_sdk_stubs"] = ["ass-engine", "ass-ui"]
+        vis_default = True if (is_mod and platform == "darwin") else False
+        vis = tgt.get(f"{platform}_visibility_hidden", tgt.get("visibility_hidden", vis_default))
+        if vis:
+            entry["visibility_hidden"] = bool(vis)
+        native_arch = tgt.get(f"{platform}_native_arch_only", tgt.get("native_arch_only", False))
+        if native_arch:
+            entry["native_arch_only"] = True
+        if tgt.get("subsystem"):
+            entry["subsystem"] = dict(tgt["subsystem"])
+        elif is_mod and platform == "win32":
+            entry["subsystem"] = {"Debug": "Windows", "RelWithDebInfo": "Windows"}
+        if is_mod:
+            defs = list(entry.get("defines", []))
+            for d in ("ASS_BUILDING_MOD=1", *(["WIN32_LEAN_AND_MEAN", "_CRT_SECURE_NO_WARNINGS"] if platform == "win32" else [])):
+                if d not in defs:
+                    defs.append(d)
+            entry["defines"] = defs
+            fws = list(entry.get("frameworks", []))
+            if "SDL3" not in fws:
+                fws.append("SDL3")
+            entry["frameworks"] = fws
+            if platform == "darwin":
+                ld_flags = list(entry.get("extra_ldflags", []))
+                for rf in ("-Wl,-rpath,@loader_path", "-Wl,-rpath,@executable_path/lib"):
+                    if rf not in ld_flags:
+                        ld_flags.append(rf)
+                entry["extra_ldflags"] = ld_flags
+        if "post_build_install" in tgt:
+            pbi = tgt["post_build_install"]
+            if pbi:
+                entry["post_build_install"] = str(pbi)
+        elif is_mod:
+            entry["post_build_install"] = proj_dir.name.removeprefix("ass-")
+        result.append(entry)
+    return result
+
+
+def load_target_sources(proj_dir: Path, target: str, platform: str, *, include_third_party: bool = True) -> list[str]:
+    """Load source file lists for a target/platform from <proj_dir>/meta/targets.toml."""
+    from ..core.toml_compat import tomllib
+
+    toml_path = proj_dir / "meta" / "targets.toml"
+    with toml_path.open("rb") as f:
+        data = tomllib.load(f)
+    tgt = data["targets"][target]
+    sources = [*tgt.get("sources", []), *tgt.get(f"{platform}_sources", [])]
+    if include_third_party:
+        sources += [*tgt.get("third_party_sources", []), *tgt.get(f"{platform}_third_party_sources", [])]
+    return sources
 
 
 def make_native_project(context: AppContext, proj: ProjectConfig, proj_dir: Path) -> None:
@@ -288,6 +427,14 @@ def make_native_project(context: AppContext, proj: ProjectConfig, proj_dir: Path
         run_cmd(proj_dir, cmd)
     elif plat == "darwin":
         dirname = get_project_dirname(proj.name)
+        use_ide = getattr(context.options, "use_ide", False)
+        mac_makefile = proj_dir / "build-mac" / "Makefile"
+        if not use_ide and mac_makefile.is_file():
+            cmd = ["make", "-C", proj_dir / "build-mac", "-f", "Makefile", f"BUILD_TYPE={btype}"]
+            if jobs:
+                cmd += [f"-j{jobs}"]
+            run_cmd(proj_dir, cmd)
+            return
         ide_proj = proj_dir / "ide" / f"{dirname}.xcodeproj"
         if ide_proj.is_dir():
             xcodeproj = ide_proj
@@ -319,15 +466,16 @@ def make_native_project(context: AppContext, proj: ProjectConfig, proj_dir: Path
 def find_built_artifact(context: AppContext, proj_dir: Path, name: str, kind: str = "exe") -> Path:
     plat = context.host.sys_platform
     btype = context.options.build_type
+    is_shared = kind in ("shared_lib", "mod")
 
     if plat in ("linux", "steamrt"):
-        fname = f"lib{name}.so" if kind == "shared_lib" else (f"lib{name}.a" if kind == "static_lib" else name)
+        fname = f"lib{name}.so" if is_shared else (f"lib{name}.a" if kind == "static_lib" else name)
         return meson_build_dir(proj_dir, btype) / fname
     if plat == "darwin":
-        fname = f"lib{name}.dylib" if kind == "shared_lib" else (f"lib{name}.a" if kind == "static_lib" else name)
+        fname = f"lib{name}.dylib" if is_shared else (f"lib{name}.a" if kind == "static_lib" else name)
         return proj_dir / "build-mac" / "build" / btype / fname
     if plat == "win32":
-        fname = f"{name}.dll" if kind == "shared_lib" else (f"{name}.lib" if kind == "static_lib" else f"{name}.exe")
+        fname = f"{name}.dll" if is_shared else (f"{name}.lib" if kind == "static_lib" else f"{name}.exe")
         return proj_dir / "build-win" / "out" / btype / fname
     raise RuntimeError(f"Unsupported platform: {plat}")
 
@@ -351,5 +499,9 @@ def install_distro_project(context: AppContext, proj: ProjectConfig, proj_dir: P
 def copy_file_to(src: Path, dst_dir: Path) -> Path:
     dst_dir.mkdir(parents=True, exist_ok=True)
     dst = dst_dir / src.name
+    if dst.is_file():
+        s_st, d_st = src.stat(), dst.stat()
+        if s_st.st_size == d_st.st_size and s_st.st_mtime_ns == d_st.st_mtime_ns:
+            return dst
     shutil.copy2(src, dst)
     return dst

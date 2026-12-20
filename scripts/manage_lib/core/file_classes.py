@@ -14,13 +14,13 @@
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
 """Centralized per-project file classification (third_party, generated, etc.)."""
-
 from __future__ import annotations
 
 import fnmatch
 import os
-import tomllib
 from pathlib import Path, PurePosixPath
+
+from ..core.toml_compat import tomllib
 
 
 def load_class_patterns(workspace_dir: Path, project_dir: Path, classes: set[str]) -> list[str]:

@@ -45,16 +45,19 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
     sln_path = build_win / f"{proj_name}.sln"
 
     target_guids = {tgt["name"]: _guid(f"{proj_name}:{tgt['name']}") for tgt in targets}
+    target_kinds = {tgt["name"]: tgt.get("kind", "exe") for tgt in targets}
     sln_projects_exe: list[str] = []
     sln_projects_other: list[str] = []
     sln_configs: list[str] = []
 
     for tgt in targets:
         tname = tgt["name"]
+        prod_name = tgt.get("product_name", tname)
         kind = tgt.get("kind", "exe")
         cfg_type = {
             "exe": "Application",
             "shared_lib": "DynamicLibrary",
+            "mod": "DynamicLibrary",
             "static_lib": "StaticLibrary",
         }.get(kind, "Application")
         tguid = target_guids[tname]
@@ -81,16 +84,18 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
         for dep_name in tgt.get("depends_on", []):
             if dep_name in target_guids:
                 dguid = target_guids[dep_name]
-                proj_refs.append(
-                    f'    <ProjectReference Include="{dep_name}.vcxproj">\n'
-                    f"      <Project>{dguid}</Project>\n"
-                    f"    </ProjectReference>"
-                )
                 sln_deps.append(f"\t\t{dguid} = {dguid}")
-        ref_group = f"  <ItemGroup>\n" + "\n".join(proj_refs) + "\n  </ItemGroup>\n" if proj_refs else ""
+                if target_kinds.get(dep_name) in ("shared_lib", "static_lib", "mod"):
+                    proj_refs.append(
+                        f'    <ProjectReference Include="{dep_name}.vcxproj">\n'
+                        f"      <Project>{dguid}</Project>\n"
+                        f"    </ProjectReference>"
+                    )
+        ref_group = "  <ItemGroup>\n" + "\n".join(proj_refs) + "\n  </ItemGroup>\n" if proj_refs else ""
 
         def_file = tgt.get("def_file")
         subsystem_cfg = tgt.get("subsystem")
+        post_build_install = tgt.get("post_build_install")
 
         def _cfg_item_def(cfg_name: str) -> str:
             is_dbg = cfg_name == "Debug"
@@ -114,7 +119,7 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
                     link_lines.append(f"      <ModuleDefinitionFile>{_win_path(def_file)}</ModuleDefinitionFile>")
                 if isinstance(subsystem_cfg, dict) and cfg_name in subsystem_cfg:
                     link_lines.append(f"      <SubSystem>{subsystem_cfg[cfg_name]}</SubSystem>")
-                elif tgt["kind"] == "exe":
+                elif kind == "exe":
                     link_lines.append("      <SubSystem>Console</SubSystem>")
                 elif isinstance(subsystem_cfg, str):
                     link_lines.append(f"      <SubSystem>{subsystem_cfg}</SubSystem>")
@@ -131,6 +136,15 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
                     "    </ResourceCompile>\n"
                 )
 
+            post_build_block = ""
+            if post_build_install:
+                post_build_block = (
+                    "    <PostBuildEvent>\n"
+                    f'      <Command>if "%ASS_IN_MANAGE_BUILD%"=="" if exist "$(ProjectDir)..\\..\\ass\\manage.py" '
+                    f'python "$(ProjectDir)..\\..\\ass\\manage.py" install {post_build_install}</Command>\n'
+                    "    </PostBuildEvent>\n"
+                )
+
             return (
                 f"  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='{cfg_name}|x64'\">\n"
                 f"    <ClCompile>\n"
@@ -145,6 +159,7 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
                 f"    </ClCompile>\n"
                 f"{rc_block}"
                 f"{link_block}"
+                f"{post_build_block}"
                 f"  </ItemDefinitionGroup>\n"
             )
 
@@ -175,6 +190,7 @@ def generate_msbuild_project(proj_dir: Path, proj_name: str, targets: list[dict[
             "  <PropertyGroup>\n"
             "    <OutDir>$(ProjectDir)out\\$(Configuration)\\</OutDir>\n"
             f"    <IntDir>$(ProjectDir)obj\\$(Configuration)\\{tname}\\</IntDir>\n"
+            f"    <TargetName>{prod_name}</TargetName>\n"
             "  </PropertyGroup>\n"
             + _cfg_item_def("Debug")
             + _cfg_item_def("RelWithDebInfo")
