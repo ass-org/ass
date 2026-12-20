@@ -29,6 +29,7 @@ import argparse
 import difflib
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -131,7 +132,6 @@ def _is_excluded_relpath(rel_posix: str) -> bool:
 
 
 def iter_source_files(roots: list[Path]):
-    import subprocess
     for root in roots:
         if root.is_file():
             if root.resolve() != SELF_PATH and detect_style(root):

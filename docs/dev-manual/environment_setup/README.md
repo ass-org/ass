@@ -63,7 +63,7 @@ ass/scripts/code_search.sh -E 'SDL_App(Init|Event|Iterate|Quit)'
 For linting (`manage.py lint`), packaging (`manage.py package`), and API documentation (`manage.py docs`):
 
 ```bash
-sudo apt install doxygen mkdocs mkdocs-material clang-tidy clang-format cppcheck shellcheck sloccount dpkg-dev debhelper pipx
+sudo apt install doxygen graphviz mkdocs mkdocs-material clang-tidy clang-format cppcheck shellcheck sloccount dpkg-dev debhelper pipx
 pipx install ruff
 ```
 

@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 import logging
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 from ..core.model import AppContext
@@ -65,9 +68,6 @@ def resolve_sdl3_image_dir(context: AppContext) -> Path | None:
 
 def _extract_dmg_frameworks(dmg_path: Path, dest_dir: Path) -> None:
     """Mount a macOS .dmg read-only and copy its macOS *.framework bundle(s) into dest_dir."""
-    import shutil
-    import subprocess
-    import tempfile
 
     with tempfile.TemporaryDirectory() as mnt:
         subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mnt, str(dmg_path)], check=True)
@@ -96,7 +96,6 @@ def _setup_archive_external(name: str, url: str, dest_dir: Path, dl_dir: Path, s
         logger.info(f"[externals] {name} already staged at {dest_dir}")
         return
     if dest_dir.is_dir():
-        import shutil
 
         shutil.rmtree(dest_dir)
     archive = dl_dir / url.rsplit("/", 1)[-1]

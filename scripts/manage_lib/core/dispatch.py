@@ -17,6 +17,7 @@
 from __future__ import annotations
 import importlib.util
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Callable
@@ -161,28 +162,16 @@ def dispatch_build_to_projects(context: AppContext) -> bool:
             )
 
         skip_compile = configure_only_flag and (target == "all" or proj.name == target)
-        build_fn = load_project_hook(proj_dir, proj.name, "build")
-        if build_fn is not None:
-            if skip_compile:
-                logger.info(f"[{proj.name}] --configure-only active; skipping do_build.")
-                continue
-            logger.info(f"[{proj.name}] Running do_build...")
-            build_fn(context, proj, proj_dir)
-            ran_any = True
-            continue
-
         cfg_fn = load_project_hook(proj_dir, proj.name, "configure")
         make_fn = load_project_hook(proj_dir, proj.name, "make")
         if cfg_fn is None and make_fn is None:
-            logger.info(f"[{proj.name}] No do_build/do_configure/do_make hook in {proj_dir}/scripts/manage_hooks.py (no-op).")
+            logger.info(f"[{proj.name}] No do_configure/do_make hook in {proj_dir}/scripts/manage_hooks.py (no-op).")
             continue
         if cfg_fn is not None:
             logger.info(f"[{proj.name}] Running do_configure...")
             cfg_fn(context, proj, proj_dir)
             ran_any = True
         if make_fn is not None and not skip_compile:
-            import os
-
             logger.info(f"[{proj.name}] Running do_make...")
             prev_flag = os.environ.get("ASS_IN_MANAGE_BUILD")
             os.environ["ASS_IN_MANAGE_BUILD"] = "1"

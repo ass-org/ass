@@ -1,7 +1,7 @@
 # Lint tool configuration for manage.py lint
 
 [vulture]
-# Dynamic manage_hooks.py entrypoints + stdlib ZipInfo attributes flagged by static AST analysis
+# Dynamic manage_hooks.py entrypoints + stdlib attributes flagged by static AST analysis
 ignore_names = [
     "do_doctor",
     "do_setup",
@@ -14,4 +14,27 @@ ignore_names = [
     "do_clean",
     "create_system",
     "external_attr",
+    # http.server / socketserver attributes read by stdlib base classes
+    "directory",
+    "address_family",
+    "allow_reuse_address",
+    # Public manage_lib helpers imported dynamically by per-project scripts/manage_hooks.py
+    "stage_sdl_runtime",
+    "stage_ffmpeg_runtime",
+    "stage_data_tree",
+    "stage_portable_launchers",
+    "generate_trusted_mods_manifest",
+    "audit_steamrt_bundle",
+    "ensure_linux_sdl3_image_built",
+    "compile_locales",
+    "configure_mod_project",
+    "stage_mod_package",
+    "ensure_build_shader_compiler",
+    "doctor_native_project",
+    "load_target_sources",
+    "make_native_project",
+    "install_distro_project",
+    "stage_archive",
+    "ensure_cmake",
+    "cmake_build_install",
 ]

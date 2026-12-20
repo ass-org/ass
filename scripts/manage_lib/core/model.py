@@ -114,7 +114,6 @@ class WorkspacePaths:
     prebuilt_dir: Path
     installs_dir: Path
     artifacts_dir: Path
-    assets_dir: Path
 
 
 @dataclass

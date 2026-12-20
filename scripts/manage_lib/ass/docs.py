@@ -15,8 +15,17 @@
 # Copyright 2026 ludolpif <ludolpif@ass-project.org> and ASS contributors.
 
 from __future__ import annotations
+from datetime import date
+import gzip
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import logging
+import re
 import shutil
+import socket
+import tempfile
+from urllib.parse import urlsplit
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from ..core.file_classes import collect_excluded_files, load_class_patterns
@@ -36,7 +45,6 @@ logger = logging.getLogger(__name__)
 
 def _convert_gfm_alerts_to_admonitions(text: str) -> str:
     """Convert GitHub-style `> [!NOTE]` blockquotes to MkDocs Material `!!! note` admonitions."""
-    import re
 
     alert_re = re.compile(r"^([ \t]*)>[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(.*)$", re.IGNORECASE)
     fence_re = re.compile(r"^[ \t]*(```|~~~)")
@@ -172,7 +180,6 @@ def _prepare_mkdocs_staging(ws: Path, stage_dir: Path) -> Path:
                     encoding="utf-8",
                 )
 
-    import re
 
     for md_file in staged_docs.rglob("*.md"):
         raw = md_file.read_text(encoding="utf-8")
@@ -201,10 +208,6 @@ def _serve_docs(mkdocs_root: Path, doxygen_root: Path, port: int = 8000) -> None
             f"No generated docs found under {mkdocs_root.parent}. Run 'manage.py docs' first."
         )
 
-    from http import HTTPStatus
-    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-    import socket
-    from urllib.parse import urlsplit
 
     class _AssDocsHandler(SimpleHTTPRequestHandler):
         def _maybe_redirect_or_404(self) -> bool:
@@ -273,9 +276,6 @@ def _augment_mkdocs_sitemap_with_doxygen(mkdocs_root: Path, doxygen_root: Path) 
     if not sitemap_path.is_file() or not doxygen_root.is_dir():
         return
 
-    from datetime import date
-    import gzip
-    import xml.etree.ElementTree as ET
 
     entries: list[tuple[str, str]] = []
     root_index = doxygen_root / "index.html"
@@ -356,7 +356,6 @@ def run_docs(context: AppContext) -> None:
         doxygen_bin = shutil.which("doxygen")
         if not doxygen_bin:
             raise FileNotFoundError("doxygen not found in PATH; install doxygen to generate API docs.")
-        import tempfile
 
         docs_cfg_path = ws / "ass" / "meta" / "docs.toml"
         docs_cfg = {}
@@ -478,7 +477,6 @@ def run_docs(context: AppContext) -> None:
         mkdocs_cfg = ws / "ass" / "mkdocs.yml"
         if not mkdocs_cfg.is_file():
             raise FileNotFoundError(f"MkDocs configuration not found: {mkdocs_cfg}")
-        import tempfile
 
         mkdocs_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="ass-mkdocs-stage-") as stage_tmp:

@@ -199,13 +199,21 @@ def do_doctor(context: AppContext) -> None:
         if context.host.sys_platform != "linux":
             logger.warning("[ass] --dev checks are currently only targeted at Linux.")
         else:
-            for dev_tool in ("doxygen", "mkdocs", "clang-tidy", "clang-format", "cppcheck", "shellcheck", "ruff"):
+            for dev_tool in ("doxygen", "dot", "mkdocs", "clang-tidy", "clang-format", "cppcheck", "shellcheck", "ruff"):
                 tpath = shutil.which(dev_tool)
                 if tpath:
                     logger.info(f"[ass] [dev] {dev_tool} found: {tpath}")
                 else:
                     missing += 1
-                    logger.error(f"[ass] [dev] {dev_tool} not found in PATH")
+                    hint = " (graphviz)" if dev_tool == "dot" else ""
+                    logger.error(f"[ass] [dev] {dev_tool}{hint} not found in PATH")
+            import importlib.util
+
+            if importlib.util.find_spec("material") is not None:
+                logger.info("[ass] [dev] mkdocs-material (python module 'material') found")
+            else:
+                missing += 1
+                logger.error("[ass] [dev] mkdocs-material (python module 'material') not found")
 
     if missing > 0:
         logger.error(f"[ass] {missing} missing prerequisite(s).")
