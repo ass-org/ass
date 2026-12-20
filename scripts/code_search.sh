@@ -37,6 +37,10 @@ for repo_dir in ass*; do
     fi
     echo === "${repo_dir}" ===
     git -C "${repo_dir}" ls-files -c -o --exclude-standard \
-	   | awk -v C="${repo_dir}" '{print C "/" $0}' \
-	   | xargs -r -d '\n' grep -I -H -n --color=auto "$@" 2>/dev/null || true
+        | while IFS= read -r rel_path; do
+            if [ -n "${rel_path}" ] && [ ! -L "${repo_dir}/${rel_path}" ]; then
+                printf '%s/%s\0' "${repo_dir}" "${rel_path}"
+            fi
+        done \
+        | xargs -0 -r grep -I -H -n --color=auto "$@" 2>/dev/null || true
 done
