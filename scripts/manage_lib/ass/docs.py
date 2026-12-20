@@ -19,8 +19,8 @@ import logging
 import shutil
 from pathlib import Path
 
+from ..core.file_classes import collect_excluded_files, load_class_patterns
 from ..core.toml_compat import tomllib
-
 from ..core.model import AppContext
 from ..core.utils import (
     create_zip_archive,
@@ -392,7 +392,6 @@ def run_docs(context: AppContext) -> None:
              [ws / "ass-tx" / "src", ws / "ass-tx" / "platform"]),
         ]
         sdk_tag = doxygen_root / "sdk" / "ass-sdk.tag"
-        from .file_classes import collect_excluded_files, load_class_patterns
         for name, title, out_dir, inputs in specs:
             if target not in ("all", "doxygen", name):
                 continue
