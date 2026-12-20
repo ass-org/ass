@@ -82,11 +82,5 @@ def generate_project_version(proj_dir: Path, fallback_rev: str = "0.5.0") -> str
     if not header_path.is_file() or header_path.read_text(encoding="utf-8") != header_content:
         header_path.write_text(header_content, encoding="utf-8")
 
-    if proj_dir.name == "ass-sdk":
-        sdk_ver_hdr = proj_dir / "include" / "ass" / "version.h"
-        if sdk_ver_hdr.parent.is_dir():
-            if not sdk_ver_hdr.is_file() or sdk_ver_hdr.read_text(encoding="utf-8") != header_content:
-                sdk_ver_hdr.write_text(header_content, encoding="utf-8")
-
     logger.info(f"[{proj_dir.name}] Version {semver} ({commit}) -> VERSION & meta/{header_name}")
     return semver
