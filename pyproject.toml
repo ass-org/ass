@@ -1,0 +1,14 @@
+[tool.ruff]
+line-length = 160
+target-version = "py39"
+extend-exclude = [
+    "scripts/tomli/**",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "FA", "UP"]
+ignore = ["UP036"]
+
+[tool.ruff.lint.per-file-ignores]
+"manage.py" = ["E402"]
+ignore = ["UP036"]
