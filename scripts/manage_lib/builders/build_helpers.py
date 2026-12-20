@@ -35,7 +35,7 @@ from ..builders.mac_makefile_gen import generate_mac_makefile
 logger = logging.getLogger(__name__)
 
 
-def find_bash() -> str | None:
+def find_bash() -> Path | None:
     """Locate bash, preferring Git Bash over the Windows WSL System32\\bash.exe stub on win32."""
     if sys.platform == "win32":
         for cand in (
@@ -43,15 +43,16 @@ def find_bash() -> str | None:
             Path(r"C:\Program Files\Git\usr\bin\bash.exe"),
         ):
             if cand.is_file():
-                return str(cand)
-    return shutil.which("bash")
+                return cand
+    found = shutil.which("bash")
+    return Path(found) if found else None
 
 
-def find_msbuild() -> str | None:
+def find_msbuild() -> Path | None:
     """Locate MSBuild.exe via PATH or Visual Studio's vswhere.exe."""
     found = shutil.which("msbuild")
     if found:
-        return found
+        return Path(found)
     vswhere = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
     if vswhere.is_file():
         try:
@@ -70,17 +71,21 @@ def find_msbuild() -> str | None:
             for line in res.stdout.splitlines():
                 line = line.strip()
                 if line and Path(line).is_file():
-                    return line
+                    return Path(line)
         except (subprocess.CalledProcessError, OSError):
             pass
     return None
 
 
-def find_cmake() -> str | None:
-    """Locate cmake via PATH, Visual Studio's bundled CMake (vswhere), or standard Windows install paths."""
+def find_cmake() -> Path | None:
+    """Locate cmake via PATH, macOS CMake.app, Visual Studio's bundled CMake (vswhere), or standard Windows install paths."""
     found = shutil.which("cmake")
     if found:
-        return found
+        return Path(found)
+    if sys.platform == "darwin":
+        cmake_app = Path("/Applications/CMake.app/Contents/bin/cmake")
+        if cmake_app.is_file() and os.access(cmake_app, os.X_OK):
+            return cmake_app
     if sys.platform == "win32":
         vswhere = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
         if vswhere.is_file():
@@ -99,7 +104,7 @@ def find_cmake() -> str | None:
                 for line in res.stdout.splitlines():
                     line = line.strip()
                     if line and Path(line).is_file():
-                        return line
+                        return Path(line)
             except (subprocess.CalledProcessError, OSError):
                 pass
         for cand in (
@@ -107,7 +112,7 @@ def find_cmake() -> str | None:
             Path(r"C:\Program Files (x86)\CMake\bin\cmake.exe"),
         ):
             if cand.is_file():
-                return str(cand)
+                return cand
     return None
 
 

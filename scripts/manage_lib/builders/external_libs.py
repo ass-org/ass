@@ -23,6 +23,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from .build_helpers import find_cmake
 from ..core.model import AppContext
 from ..core.utils import download_file, extract_archive, run_cmd
 
@@ -59,17 +60,13 @@ def stage_archive(context: AppContext, name: str, url: str, dest: Path, marker: 
     return True
 
 
-def ensure_cmake(context: AppContext, ext_plat_dir: Path) -> str:
+def ensure_cmake(context: AppContext, ext_plat_dir: Path) -> Path:
     """Return a cmake executable: PATH, else a portable CMake staged under ext_plat_dir/cmake."""
     # From system
-    found = shutil.which("cmake")
+    found = find_cmake()
     if found:
         return found
     plat = context.host.sys_platform
-    if plat == "darwin":
-        cmake_app = "/Applications/CMake.app/Contents/bin/cmake"
-        if os.path.isfile(cmake_app) and os.access(cmake_app, os.X_OK):
-            return cmake_app
     # From staging
     if plat == "win32":
         binrel = "bin/cmake.exe"
@@ -90,10 +87,10 @@ def ensure_cmake(context: AppContext, ext_plat_dir: Path) -> str:
         archive = external_download_dir(context) / url.rsplit("/", 1)[-1]
         download_file(url, archive, sha256=sha256)
         extract_archive(archive, dest, strip_root=True)
-    return str(cmake_bin)
+    return cmake_bin
 
 
-def cmake_build_install(context: AppContext, cmake: str, src_dir: Path, prefix: Path, cmake_args: list[str], *, jobs: int | None = None) -> None:
+def cmake_build_install(context: AppContext, cmake: Path, src_dir: Path, prefix: Path, cmake_args: list[str], *, jobs: int | None = None) -> None:
     """Configure, build (Release) and install a CMake project into prefix, in a throwaway build dir."""
     n_jobs = jobs or int(os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "") or os.cpu_count() or 2)
     gen_args: list[str] = []
