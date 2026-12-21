@@ -1,6 +1,6 @@
 # Out-of-Process Isolated Mods (`browser-source` and `projectm`)
 
-Heavy or runtime-sensitive mods isolate third-party C++ runtimes (Chromium/CEF, OpenGL 3.3 / `libprojectM v4`) inside dedicated out-of-process helper daemons spawned via `ass-launcher` (`SPAWN_MOD_HOST`) while publishing frames to `ass-desktop` over zero-copy GPU rings.
+Heavy or runtime-sensitive mods isolate third-party C++ runtimes (Chromium/CEF, OpenGL 3.3 / `libprojectM v4`) inside dedicated out-of-process helper daemons spawned via `ass-launcher` (`SPAWN_MOD_HOST`) while publishing frames to `ass-desktop` over zero-copy GPU rings. Both `ass-mod-browser-source` and `ass-mod-projectm` share the standardized wire header, endpoint builder, and 4-slot ring lease tracker from `ass/ass_mod_host_ipc.h` (`ass_mod_ipc_hdr_t`, `ass_mod_ipc_build_endpoint()`, `ass_mod_ring_tracker_t`) as well as non-elidable `ass_secure_zero()` from `ass/ass_os_utils.h`.
 
 ## Browser Source (`ass-mod-browser-source`)
 
@@ -30,10 +30,10 @@ flowchart TD
         CEF -->|"OnAcceleratedPaint blit"| GPU_R
     end
 
-    MOD <-->|"Binary IPC (AF_UNIX / Named Pipe)"| IPC_S
     GPU_R -.->|"Handles once (SCM_RIGHTS / DuplicateHandle / IOSurfaceID)"| RING_IN
-    GPU_R -->|"MSG_FRAME_READY (slot_idx)"| MOD
     MBOX -->|"release_fn -> MSG_FRAME_RELEASED"| IPC_S
+    MOD <-->|"Binary IPC (AF_UNIX / Named Pipe)"| IPC_S
+    GPU_R -->|"MSG_FRAME_READY (slot_idx)"| MOD
 ```
 
 ### 4-Slot GPU Ring Lifecycle
@@ -98,10 +98,10 @@ flowchart TD
         GL -->|"Y-flip FBO Blit + Sync"| GPU_R
     end
 
-    MOD <-->|"Binary IPC (PCM + .milk + Config)"| IPC_S
     GPU_R -.->|"Handles once (SCM_RIGHTS / DuplicateHandle / IOSurfaceID)"| RING_IN
-    GPU_R -->|"PM_MSG_FRAME_READY"| MOD
     MBOX -->|"release_fn -> PM_MSG_FRAME_RELEASED"| IPC_S
+    MOD <-->|"Binary IPC (PCM + .milk + Config)"| IPC_S
+    GPU_R -->|"PM_MSG_FRAME_READY"| MOD
 ```
 
 - **Singleton Source & Per-Profile Options**: Registers `"mod.projectm"` (`ASS_SOURCE_TYPE_SINGLETON`), storing `ProjectMSettings` on `ass.profile.mods.mod_projectm` via `ass_profile_get_mod_entity()`.

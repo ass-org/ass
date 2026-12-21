@@ -23,7 +23,8 @@ Portable mode is triggered by any of:
 ### Core processes
 
 - [ass-launcher](#ass-launcher): Root supervisor, also routes unified logs and spawns verified mod hosts.
-- [ass-broker](#ass-broker): Isolated secret and platform API vault daemon.
+- [ass-broker](#ass-broker): Isolated secret vault and outbound-only HTTPS ingest daemon.
+- [ass-remote-gw](#ass-remote-gw): On-demand hardened Remote Helper HTTP gateway and AGPLv3 source endpoint (zero vault secrets).
 - [ass-companion-ui](#ass-companion-ui): Password prompting and recovery rescue UI
 - [ass-desktop](#ass-desktop): Main studio application hosting the compositor, ECS world, UI, and mods.
     - `libass-engine`: Pure C11 moddable engine and video compositor library.
@@ -64,11 +65,30 @@ Loading is done either:
 
 ## ass-launcher
 
-Links zero GPU, ImGui, FFmpeg, or Flecs libraries. Spawns process that manipulates secrets first with anonymous inherited channels (`socketpair` / `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), spawns `ass-desktop` last without secret handles, and handles `SPAWN_MOD_HOST` with SHA-256 verification.
+- Spawns `ass-broker` first with private anonymous inherited channels
+    - `socketpair` on POSIX / `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` on Windows
+- Spawns `ass-desktop` last with only a non-secret supervisor control pipe (zero broker/secret handles)
+- Handles logging
+- Handles `SPAWN_MOD_HOST` (for mods asking for a separate process)
+- Links zero GPU, SDL3, Dear ImGui, FFmpeg, or Flecs libraries (pure C11 + OS primitives)
 
 ## ass-broker
 
-Holds OAuth tokens, stream keys, and encrypted vault material (`PR_SET_DUMPABLE=0` on Linux, Hardened Runtime without `get-task-allow` on macOS), communicating exclusively over inherited channels.
+- Holds OAuth tokens, stream keys, and in-memory vault material
+    - `umask(0077)` on POSIX, `PR_SET_DUMPABLE=0` on Linux
+    - hardened Runtime without `get-task-allow` on macOS
+- Communicates exclusively over supervisor-inherited anonymous channels with zero inbound sockets
+- Handles authenticated outbound-only HTTPS ingest negotiation
+    - like twitch API to ask for multi-resolution negociation
+- Scrubs all secrets with non-elidable zeroing (`ass_sup_secure_zero()`).
+
+## ass-remote-gw
+
+- Features remote control for ass-desktop, spawned on-demand only when Remote Helper is enabled
+- Holds zero vault secrets or `ass-broker` handles
+- Serves `GET /agpl-source` unauthenticated
+- Enforces 6-digit PIN, `read` vs `control` capability scopes
+- Proxies authorized requests to loopback Flecs REST (which defaults to `127.0.0.1:27750`).
 
 ## ass-companion-ui
 
@@ -87,7 +107,7 @@ Shows dialog to user when a prompt is needed or when `ass-tx` see an unexpected 
     - live HLSL hot-reload is possible via `ass-mod-shader-hotreload`.
 - Embedded Flecs v4.2.0 ECS (Meta reflection, Units, Metrics, Stats, REST API on port 27750)
 - Built-in RenderDoc In-Application capture API (F11 / timeline / CLI)
-- Manages automated timeline execution (`timeline.c`) and monotonic fixed-grid frame pacing (`pacer.c`)
+- Manages automated timeline execution (`timeline.c`) and monotonic fixed-grid frame pacing (`pacer.c`) with unconditional non-blocking swapchain acquisition (`FSDL_AcquireGPUSwapchainTexture`), a stream-first dynamic UI governor (degrading UI/preview down to a 15 FPS floor before live streams drop frames), and a 150 ms resize-storm shield.
 
 **Main / UI / Render Thread (`ass_main`)**:
 ```text
@@ -115,10 +135,12 @@ ass_flecs_thread_entry()
 ass_log_worker_thread()
   └── drain_log_ring_to_sink()       # lock-free ring flush to file/stderr
 ```
-**Mod Shadow-Staging Thread (`ass_mod_stage`)**:
+**Mod Shadow-Staging & Archive Extraction Threads (`ass_mod_stage`, `ass_mod_unzip`)**:
 ```text
 ass_mod_staging_worker()
-  └── stage_and_hash_mod_copy()      # shadow copy + SHA-256 verification
+  └── stage_and_hash_mod_copy()      # shadow copy + SHA-256 verification + permission parsing
+ass_mod_unzip_thread()
+  └── ass_archive_extract_zip_safe() # async in-process miniz extraction (anti-Zip-Slip/symlink)
 ```
 **Per-Source Capture Supervisor Threads (`ass_cap_*`)**:
 ```text

@@ -28,10 +28,11 @@ Every dynamic mod includes `"ass/ass_sdk.h"` (with `"mod_version.h"` for the gen
   - **Workspace docks (`ASS_UI_MODE_FLAG_SOURCES` / `ASS_UI_MODE_FLAG_SCENES` / `ASS_UI_MODE_FLAG_LIVE`)**: Mods call `ass_ui_get_active_mode_flag(world)` to branch between global settings and workspace dock windows.
 - `ass_mod_render_menu(ecs_world_t *world)`: Optional View menu toggle item (`ImGui_MenuItemBoolPtr`).
 
-### ECS Integration (`flecs.h`), Labels (`ass/ass_ui_labels.h`) and Filter Registration
+## Declarative Cross-OS Mod Builds (`meta/targets.toml`)
 
-- **ECS Reflection**: Mod components are registered using `FLECS_META` (`ecs_struct_init`), enabling timeline scripts, CLI arguments, and the Flecs REST Explorer to inspect and mutate mod properties dynamically.
-- **Post-Processing Filters**: Mods register reusable filter templates via `ass_filter_register_template()` or ship Shader-Only `@filter` HLSL shaders under `filters/` with direct Flecs ECS parameter binding (`params_component`).
+All official mods (`ass-mod-skel-source`, `ass-mod-shader-hotreload`, `ass-mod-browser-source`, `ass-mod-projectm`) declare their targets once in `meta/targets.toml` (`kind = "mod"` for the DSO plus optional `kind = "exe"` companion host targets). `manage.py` and `meson.build` consume `meta/targets.toml` directly to generate Linux Meson, macOS Makefile/Xcode, and Windows MSBuild builds without maintaining duplicate project files.
+
+Modders can replace the build system quite entirely, `scripts/manage_hooks.py` can launch cmake or anything else.
 
 ## Linkage Model and Stubs
 
