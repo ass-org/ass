@@ -1,0 +1,357 @@
+schema_version = 1
+domain = "security"
+
+[[req]]
+id = "REQ-SEC-001"
+title = "Strict stream secret isolation out of ECS, JSON profiles, and IPC responses"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-SECURITY"]
+repos = ["desktop", "tx", "sdk"]
+paths = [
+  "ass-desktop/src/engine/base/tx_client.c",
+  "ass-tx/src/tx/tx_ipc_dispatch.c",
+  "ass-tx/src/tx_config.c",
+]
+statement = "ass-desktop never reads or writes ass-tx.ini, never hosts secret-input fields, and never stores stream keys or platform OAuth credentials in Flecs ECS, profile.json, or memory accessible to in-process mods; secrets are prompted via ass-companion-ui and sent over supervisor-inherited handles into ass-tx / ass-broker (which have no plugin ecosystem), referenced in ass-desktop only as ${var}."
+acceptance_criteria = [
+  "SINK_LIST_RESP never returns output_url or any secret value.",
+  "SECRET_LIST_RESP returns only non-empty key names.",
+  "ass-desktop contains zero stream-key/secret input fields (per ADR-011 / REQ-SEC-012).",
+  "No platform OAuth tokens (Twitch/YouTube/Kick) are stored inside the mod-hosting ass-desktop process.",
+]
+verifications = [
+  { kind = "static", target = "tx", ref = "ass-tx/src/tx/tx_ipc_dispatch.c" },
+  { kind = "manual", target = "tx", ref = "TODO: add automated test for SECRET_SET / SECRET_LIST / ${var} expansion" },
+]
+draft_notes = "Draft profiles.cpp still has legacy secret-input fields being removed under ADR-011; needs dedicated automated test and REQ-SEC-002 fix."
+
+[[req]]
+id = "REQ-SEC-002"
+title = "Zero leakage of resolved secrets in logs, crash dumps, and stderr"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-SECURITY"]
+repos = ["tx"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-tx/src/tx_config.c"]
+statement = "No resolved URL containing expanded secrets (${var}) may ever be written to app_info, app_error, stderr, log files, or crash dumps."
+acceptance_criteria = [
+  "encoder.c logs only the template URL or a masked form (scheme://host/.../***), never plaintext se->resolved_output.",
+  "On Windows/Mock, file sinks also apply tx_config_resolve_url() consistently without logging resolved values.",
+]
+verifications = [
+  { kind = "unit", target = "tx", ref = "ass-tx/tests/test_tx_stress.c" },
+]
+draft_notes = "Implemented in Plan 1A (tx_config_redact_url() applied across all encoder.c log sites; verified by test_url_redaction_and_secure_zero)."
+
+[[req]]
+id = "REQ-SEC-003"
+title = "Secret protection at rest and memory zeroing before free"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-SECURITY"]
+repos = ["tx", "desktop", "sdk"]
+paths = [
+  "ass-sdk/include/ass/ass_os_utils.h",
+  "ass-tx/src/tx/main.c",
+  "ass-tx/src/tx/tx_async_save.c",
+  "ass-tx/src/tx_config.c",
+  "ass-desktop/src/broker/broker_core.c",
+]
+statement = "Files containing secrets must be created with restricted permissions (0600 on POSIX) and every RAM buffer that held a secret must be explicitly zeroed before free()."
+acceptance_criteria = [
+  "umask(0077) is active on ass-tx and ass-broker startup on POSIX, with PR_SET_DUMPABLE=0 on Linux.",
+  "tx_async_save.c (pending_buf) and tx_config_destroy() zero secret buffers before freeing.",
+  "Optional Master Password (Argon2id + AEAD vault) entered in the companion UI (never ass) protects secrets at rest and on portable USB sticks without relying on non-portable GNOME Keyring / KDE Wallet / DPAPI.",
+  "All secret buffers (in ass-tx, ass-broker, ass-companion-ui, and any UI input buffers on panel close/deactivate) use a non-elidable zeroing primitive (explicit_bzero / SecureZeroMemory / volatile wipe, never optimizable SDL_memset).",
+]
+verifications = [
+  { kind = "unit", target = "tx", ref = "ass-tx/tests/test_tx_stress.c" },
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "ass_secure_zero() / ass_sup_secure_zero(), umask(0077), and PR_SET_DUMPABLE=0 are implemented across ass-tx, ass-broker, profiles.cpp, and ass-browser-host; optional Argon2id+AEAD vault at rest remains post-Plan 3."
+
+[[req]]
+id = "REQ-SEC-004"
+title = "In-process native mod trust model and complete user approval UI"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-SECURITY", "VAL-ECOSYSTEM"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/runtime/mod_trust.c",
+  "ass-desktop/src/engine/base/crypto_sha256.c",
+  "ass-desktop/src/ui/mod_manager.cpp",
+  "ass-desktop/src/launcher/launcher_core.c",
+]
+statement = "Native C mods run in-process under an explicit OBS-like trust model (Barrier #1 across all OSes, especially Windows) backed by a 2-layer SHA-256 registry, an approval UI clearly showing NEW vs MODIFIED status and companion hashes, and supervisor-attested SPAWN_MOD_HOST (ADR-011)."
+acceptance_criteria = [
+  "An unknown or modified mod triggers a non-blocking approval flow before loading.",
+  "The approval UI displays NEW/MODIFIED status, binary path, binary SHA-256, companions_sha256, and a Copy SHA-256 action.",
+  "Companion host binaries (e.g., ass-browser-host, ass-projectm-host) are SHA-256-verified and spawned by the root supervisor ass (ADR-011) with attested anonymous handles to ass-broker / ass-companion-ui.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t08_untrusted_mod_modal.txt" },
+]
+draft_notes = "Implemented in Plans 1A & 1C: dead return removed in mod_manager.cpp, ModTrustModal gated on explicit user action, and SPAWN_MOD_HOST anti-TOCTOU SHA-256 + ATTEST_MOD verified by Supervisor.SpawnModHostCommandVerifiesSha256AndAttestsWithBroker."
+
+[[req]]
+id = "REQ-SEC-005"
+title = "Declarative mod permissions in <mod>.json and ass-sdk"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-MODDER", "ACT-STREAMER"]
+values = ["VAL-SECURITY", "VAL-ECOSYSTEM"]
+repos = ["sdk", "desktop", "mod-skel-source", "mod-browser-source", "mod-projectm", "mod-shader-hotreload"]
+paths = [
+  "ass-sdk/include/ass/ass_sdk.h",
+  "ass-desktop/src/engine/runtime/mod_staging.c",
+  "ass-desktop/src/ui/mod_manager.cpp",
+]
+statement = "Every mod must declare requested capabilities in <mod>.json (e.g., process_spawn, network, fs_write, audio_inject, gpu_interop, timeline_exec) so Zone 1 of Mod Manager surfaces them clearly."
+acceptance_criteria = [
+  "JSON schema and C enum defined in ass-sdk for declarative permissions.",
+  "Zone 1 in Mod Manager renders the mod's declared permissions to the user.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Implemented in Plan 1A: 6-capability ass_mod_permission_flags_t in ass_sdk.h, parsed in mod_staging.c/mod_loader.c, rendered in ModTrustModal and Setup -> Mods."
+
+[[req]]
+id = "REQ-SEC-006"
+title = "Safe mod archive extraction (Zip-Slip and CLI option-injection protection)"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-SECURITY"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-sdk/include/ass/ass_archive.h",
+  "ass-desktop/src/ui/mod_manager.cpp",
+  "ass-desktop/src/engine/base/archive.c",
+]
+statement = "Installing a dropped mod archive must validate every member path against traversal (../), reject escaping symlinks, and never pass raw user filenames to external tar/unzip binaries."
+acceptance_criteria = [
+  "Extraction uses asynchronous in-process miniz / ass_archive_* on a worker thread reporting progress to UI, with strict path validation (never invoking 'unzip' via PATH or calling synchronous SDL_WaitProcess() on the UI thread).",
+  "Absolute paths, '..' segments, and leading '-' filenames are rejected.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Implemented in Plan 1A (ass_archive_extract_zip_safe() on SDL_Thread ass_mod_unzip; verified by Security.ZipSlipAndSymlinkRejection)."
+
+[[req]]
+id = "REQ-SEC-007"
+title = "Local IPC hardening and remote GUI runner lockdown"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-SECURITY"]
+repos = ["tx", "ass"]
+paths = [
+  "ass-tx/platform/linux/ipc/ipc_unix.c",
+  "ass-tx/platform/windows/ipc_win32.c",
+  "ass/scripts/gui_runner.py",
+]
+statement = "Local IPC sockets/pipes restrict access to the current user, validate both magic AND protocol version on every OS, and gui_runner.py binds loopback-only with strict action whitelisting."
+acceptance_criteria = [
+  "ipc_unix.c validates out_hdr->version == ASS_TX_VERSION just like ipc_win32.c.",
+  "UNIX socket uses umask 0077 / chmod 0600; Win32 Named Pipe uses PIPE_REJECT_REMOTE_CLIENTS.",
+  "gui_runner.py binds 127.0.0.1 only with shell=False and whitelisted actions.",
+]
+verifications = [
+  { kind = "static", target = "tx", ref = "ass-tx/platform/linux/ipc/ipc_unix.c" },
+]
+draft_notes = "Implemented in Plan 1C (ipc_unix.c validates both ASS_TX_MAGIC and ASS_TX_VERSION)."
+
+[[req]]
+id = "REQ-SEC-008"
+title = "Strict untrusted input validation (JSON profiles, .mo catalogs, fuzzing)"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-SECURITY", "VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/base/profile_io.c",
+  "ass-desktop/src/ui/i18n.c",
+  "ass-desktop/tests/fuzz/fuzz_profile.c",
+]
+statement = "JSON profile parsers and binary .mo catalog loaders reject path traversal, out-of-bounds offsets, and corruption without crashes or unbounded allocations."
+acceptance_criteria = [
+  "Profile.PathTraversalRejected and I18n.* unit tests pass.",
+  "fuzz_profile.c builds and runs under libFuzzer + ASan.",
+  "try_load_lang_code() sanitizes locale codes against strict allowlist [A-Za-z0-9_-]+ (blocking '..' and path separators).",
+  "validate_mo_buffer() verifies strictly sorted original key order before binary search; ass_i18n_gettext() returns pointers backed by immutable/refcounted snapshots (no dangling pointers on reload/unload) with strictly monotonic generation.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "fuzz", target = "desktop", ref = "ass-desktop/tests/fuzz/fuzz_profile.c" },
+]
+draft_notes = "Well covered in draft. Batch 5 audit: i18n.c:181-224,371-373,482-485,580-611,622-652."
+
+[[req]]
+id = "REQ-SEC-009"
+title = "Effective wiring of Modal Safety Timeout on critical confirmation modals"
+priority = "P2"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-SECURITY", "VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/ui/notifications.cpp",
+  "ass-desktop/src/ui/profiles.cpp",
+]
+statement = "The Modal Safety Timeout setting (0..60 s) exposed in Setup -> User Interface must be wired into all critical confirmation modals via ass_ui_modal_begin() / ass_ui_modal_safe_button(), persisted in profile/local config, and store runtime state in AssUiContext rather than process-global s_modal_timeout_sec."
+acceptance_criteria = [
+  "Critical modals use ass_ui_modal_begin() / ass_ui_modal_safe_button() and honor the persisted Modal Safety Timeout.",
+  "Runtime modal timeout state lives in world-owned AssUiContext rather than process-global s_modal_timeout_sec.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: wire ass_ui_modal_begin into critical modals, persist setting, and move state to AssUiContext" },
+]
+draft_notes = "Helpers exist in notifications.cpp:163-212 and notifications.hpp:22-109 but are never called."
+
+[[req]]
+id = "REQ-SEC-010"
+title = "Remote Helper authentication, explicit opt-in, and capability scoping on REST/WebSocket"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-SECURITY", "VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/remote_gw/remote_gw_core.c",
+  "ass-desktop/src/remote_gw/main.c",
+  "ass-desktop/src/engine/runtime/world.c",
+]
+statement = "Exposing Flecs REST/WebSocket beyond localhost (127.0.0.1) for a remote helper or companion device must require explicit opt-in, authentication/token pairing, and capability scoping (never exposing secrets or destructive OS actions)."
+acceptance_criteria = [
+  "Default bind address remains 127.0.0.1.",
+  "Non-loopback or remote-helper sessions require a session token/pairing and cannot access ass-tx secrets or arbitrary OS execution.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Implemented in Plan 1C via separate ass-remote-gw process (--allow-lan opt-in, 6-digit CSPRNG PIN -> 256-bit Bearer token, brute-force lockout, read vs control scopes, Authorization stripping; verified by RemoteGw.AgplSourcePinPairingBruteForceLockoutAndScopes)."
+
+[[req]]
+id = "REQ-SEC-011"
+title = "Embedded HTTP/REST server security & AGPLv3 source distribution compliance"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-SECURITY"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/remote_gw/remote_gw_core.c",
+  "ass-desktop/src/remote_gw/main.c",
+]
+statement = "Audit or replace the embedded Flecs HTTP/REST server with a security-hardened alternative before non-loopback exposure, and provide an explicit AGPLv3 Complete Corresponding Source distribution endpoint."
+acceptance_criteria = [
+  "Embedded HTTP endpoints are security-reviewed (bounds, headers, auth, DoS) before any LAN/remote exposure.",
+  "AGPLv3 source-offer / source-distribution endpoint is available per license obligations.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Implemented in Plan 1C: ass-remote-gw enforces strict 16 KiB request caps, timeouts, header limits, and serves unauthenticated GET /agpl-source returning ASS_AGPL_SOURCE_URL."
+
+[[req]]
+id = "REQ-SEC-012"
+title = "Isolated 3rd-process authenticated/encrypted API tunnel (ass-broker) & companion UI"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-SECURITY", "VAL-ECOSYSTEM"]
+repos = ["tx", "sdk", "desktop"]
+paths = [
+  "ass-desktop/src/launcher/main.c",
+  "ass-desktop/src/broker/broker_core.c",
+  "ass-desktop/src/broker/main.c",
+]
+statement = "A minimal-dependency root supervisor (ass-launcher, ADR-011) spawns ass-companion-ui, ass-broker (PR_SET_DUMPABLE=0), and ass-tx with private anonymous inherited channels (socketpair on POSIX, PROC_THREAD_ATTRIBUTE_HANDLE_LIST on Windows) for one-time Master Password unlock and secret prompts, then spawns ass-desktop last WITHOUT those security handles. ass-desktop has zero secret-input fields."
+acceptance_criteria = [
+  "Platform OAuth tokens and refresh secrets never enter ass-desktop or in-process mod address space.",
+  "No user-writable filesystem socket/pipe exposes raw secrets; secret/vault channels use anonymous parent-inherited handles exclusively between ass-companion-ui, ass-broker, and ass-tx.",
+  "ass-companion-ui prompts at most once per session for the Master Password and prompts on-demand when ass-tx/ass-broker report a missing ${secret}.",
+  "ass-desktop contains zero stream-key/secret input fields.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "ass-launcher + ass-broker (anonymous inherited channels, PR_SET_DUMPABLE=0, retired ass-tx-ingest, SPAWN_MOD_HOST + ATTEST_MOD) implemented in Plan 1C. Remaining: move legacy GEN_SEC_SECRETS UI out of profiles.cpp into ass-tx-ui / ass-companion-ui during Plan 3."
+
+[[req]]
+id = "REQ-SEC-013"
+title = "Supply-chain download integrity (SHA-256 + atomic rename), strict TLS, and unprivileged builds"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-AUTOMATION", "ACT-MODDER"]
+values = ["VAL-SECURITY", "VAL-PORTABILITY"]
+repos = ["ass", "sdl", "assets", "ffmpeg"]
+paths = ["ass/manage.py", "ass/meta/externals.toml", "ass-assets/meta/fonts_manifest.json"]
+statement = "Every external download in orchestration and asset/library manifests must pin a sha256 digest, write to an unverified-<name> temporary file before atomic rename on hash match (or unlink on failure), enforce strict TLS verification, and never invoke sudo/root or prompt for passwords inside manage.py or remote.py."
+acceptance_criteria = [
+  "Every entry in externals.toml, sdl.toml, *_manifest.json, and ffmpeg.version pins a valid sha256 digest (including plus_jakarta_sans in fonts_manifest.json).",
+  "Zero disabled TLS flags (curl -k, --insecure, verify=False) and zero sudo/root invocations in manage.py or remote.py.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py qa all --sbom" },
+]
+draft_notes = "plus_jakarta_sans SHA-256 pinned in ass-assets/meta/fonts_manifest.json (commit 11ea571)."
+
+[[req]]
+id = "REQ-SEC-014"
+title = "Mandatory PII/secret sanitization and preview for diagnostic crash bundles"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-SECURITY", "VAL-RESILIENCE"]
+repos = ["ass", "desktop"]
+paths = [
+  "ass-desktop/src/supervisor/ass_sup_common.c",
+  "ass-desktop/src/app/early_crash.c",
+  "ass/specs/architecture/adr-011-supervisor-launcher.md",
+]
+statement = "Before saving or uploading a diagnostic crash .zip bundle for GitHub issues, ASS automatically scrubs user paths (/home/<user>, %USERPROFILE%), stream URLs/tokens, IP addresses, and sensitive environment variables, and provides a user preview."
+acceptance_criteria = [
+  "Crash bundle sanitizer redacts home directories, stream keys/URLs, IPs, and sensitive env vars.",
+  "UI/companion-ui lets the user inspect the sanitized bundle summary before saving or uploading.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "ass_sup_sanitize_diagnostic() implemented and tested (Supervisor.Sha256CompanionAntiToctouAndPiiSanitizer); interactive UI preview modal for crash bundle export remains."
+
+[[req]]
+id = "REQ-SEC-015"
+title = "AGPLv3 ecosystem boundary, nonfree-free FFmpeg default, and canonical ass-project.org source URL"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-MODDER", "ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-SECURITY", "VAL-ECOSYSTEM"]
+repos = ["ass", "desktop", "ffmpeg", "sdk"]
+paths = [
+  "ass-sdk/include/ass/ass_version.h",
+  "ass-desktop/src/ui/dock_modals.cpp",
+  "ass-desktop/src/remote_gw/remote_gw_core.c",
+  "ass-ffmpeg/scripts/build-linux.sh",
+]
+statement = "In-process mods loaded via SDL_LoadObject remain AGPLv3-compatible (no blanket proprietary linking exception; incompatible libs run out-of-process via ADR-011 companion hosts, complementing REQ-SEC-011). Official ass-ffmpeg forbids --enable-nonfree by default (only offering an explicit nonfree variant if a high-value use case demands it). Every build embeds the deterministic canonical ass-project.org source-bundle URL (never GitHub) even before the release tag generates the archive."
+acceptance_criteria = [
+  "ass-ffmpeg build scripts forbid --enable-nonfree in standard builds.",
+  "In-process ass-sdk DSOs require AGPLv3-compatible licenses (MIT/BSD/Apache-2.0 deps are compatible; incompatible deps isolate via SPAWN_MOD_HOST).",
+  "About dialog and packaged metadata display the canonical versioned ass-project.org source bundle URL.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py lint ass --licenses" },
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "ASS_AGPL_SOURCE_URL defined in ass_version.h, rendered in About ASS (dock_modals.cpp), and served by ass-remote-gw /agpl-source."

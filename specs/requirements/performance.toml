@@ -1,0 +1,218 @@
+schema_version = 1
+domain = "performance"
+
+[[req]]
+id = "REQ-PERF-001"
+title = "Monotonic fixed-grid frame pacing without jitter drops and preview divider"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/runtime/pacer.c",
+  "ass-desktop/src/engine/runtime/sdl_iterate.c",
+  "ass-desktop/src/ui/dock.cpp",
+]
+statement = "The compositor advances on a monotonic rational time grid (t = k / FPS) without jitter-induced frame drops, supporting a UI/preview frequency divider (1x, 1/2, 1/4) that never alters output stream cadence."
+acceptance_criteria = [
+  "Pacer.WallClockNoJitterDropAndPreviewDivider passes.",
+  "1/2 and 1/4 dividers reduce UI/preview cost without affecting AssVideoStream CFR cadence.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Covered by Pacer.WallClockNoJitterDropAndPreviewDivider and Pacer.StreamFirstUiGovernor15FpsFloor (unconditional non-blocking swapchain acquire + stream-first 15-FPS-floor UI governor + 150ms resize-storm shield)."
+
+[[req]]
+id = "REQ-PERF-002"
+title = "Pragmatic hybrid zero-copy video path and 16 ms frame budget with heavy plugins"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-PORTABILITY"]
+repos = ["sdl", "desktop", "tx"]
+paths = [
+  "ass-tx/platform/linux/pw/vk_consumer.c",
+  "ass-tx/platform/windows/d3d12_consumer.c",
+  "ass-tx/platform/macos/metal_consumer.m",
+]
+statement = "The video pipeline from ass to ass-tx uses zero-copy GPU import on Linux (0 CPU readback), tolerates a clean staging/CPU fallback on Windows/macOS where platform interop is complex, and maintains the 16 ms (60 FPS) budget even alongside >1 ms plugins (browser-source, AI)."
+acceptance_criteria = [
+  "Linux: zero CPU readback (DMA-BUF -> Vulkan -> NVENC/VA-API).",
+  "Windows & macOS: end-to-end encode meets 16 ms frame budget without stalling the compositor.",
+]
+verifications = [
+  { kind = "e2e", target = "desktop", ref = "ass-desktop/tests/e2e/test_stream_crash_survival.py" },
+]
+draft_notes = "Updated per LLSS PERFORMANCE.md: prioritize 16 ms budget & >100 us wins over fragile OS micro-optimizations."
+
+[[req]]
+id = "REQ-PERF-003"
+title = "Lock-free depth-1 source mailbox and GPU-fence-guarded retirement"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/src/engine/renderer/source_mailbox.c",
+  "ass-desktop/src/engine/renderer/iterate.c",
+]
+statement = "Async video producers (camera threads or mods) publish via ass_source_sink_publish_frame() into a depth-1 Drop-Oldest/Sample-and-Hold mailbox; release_fn runs outside the spinlock after GPU fence completion."
+acceptance_criteria = [
+  "SourceMailbox.DropOldestSampleHoldAndRetire passes without blocking producer threads.",
+  "DeferredTextureReleaseQueue handles churn under stress.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "stress", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Solid in draft."
+
+[[req]]
+id = "REQ-PERF-004"
+title = "Real-time audio in ass-tx: SPSC rings, PI-ASRC, and seqlock telemetry"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-PERFORMANCE", "VAL-RESILIENCE"]
+repos = ["tx", "sdk"]
+paths = [
+  "ass-tx/src/tx/tx_audio_mix.c",
+  "ass-tx/src/tx/audio_telemetry.c",
+  "ass-sdk/include/tx/ass_tx_audio_shm.h",
+  "ass-sdk/include/tx/ass_tx_mod_audio_shm.h",
+]
+statement = "Audio uses lock-free SPSC ring buffers (131072 OS frames, 65536 mod frames), a click-free ±1000 ppm PI-ASRC drift controller, 5 ms overrun/underrun crossfades, and ~60 Hz seqlock SHM telemetry."
+acceptance_criteria = [
+  "test_tx_stress and test_tx_sim (drift +80/-60 ppm, USB stalls, rate changes) pass 100%.",
+  "AudioTelemetry.SeqlockShmRoundTripAndOffline passes.",
+]
+verifications = [
+  { kind = "stress", target = "tx", ref = "ass-tx/tests/test_tx_stress.c" },
+  { kind = "e2e", target = "tx", ref = "ass-tx/tests/test_tx_sim.c" },
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Exemplary real-time audio architecture in draft."
+
+[[req]]
+id = "REQ-PERF-005"
+title = "Non-blocking main thread (projectors, shader compilation, and mod IPC)"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-PERFORMANCE"]
+repos = ["desktop", "mod-shader-hotreload", "mod-projectm"]
+paths = [
+  "ass-desktop/src/ui/projector.cpp",
+  "ass-desktop/src/ui/sources.cpp",
+  "ass-desktop/src/ui/transform_panel.cpp",
+  "ass-desktop/src/ui/mod_manager.cpp",
+  "ass-mod-shader-hotreload/",
+  "ass-mod-projectm/",
+]
+statement = "The main compositor thread must never stall on blocking disk/network/process I/O, secondary projector VSync, DXC/SPIRV-Cross shader compilation, or synchronous blocking mod IPC, and must avoid per-frame steady-state heap allocations (SDL_malloc/SDL_free) in ass_host_iterate, ass_renderer_iterate, and UI render passes."
+acceptance_criteria = [
+  "Heavy I/O (PNG screenshot encoding, mod shadow-copying, config persistence) runs asynchronously off the render thread.",
+  "Steady-state rendering avoids per-frame heap allocations in ass_host_iterate, ass_renderer_iterate, and UI passes.",
+  "Secondary projectors use IMMEDIATE/MAILBOX and non-blocking swapchain acquire.",
+  "Closing a projector retires swapchains/windows through a frame-fenced deferred deletion queue (zero synchronous FSDL_WaitForGPUIdle() on the main loop) and shares the font atlas rather than spawning 8 standalone ImGuiContexts.",
+  "File-dialog callbacks use a startup-initialized AssFileDialogService instead of lazy per-panel mutex creation inside SDL dialog threads.",
+  "Mod .zip archive extraction runs asynchronously off the UI thread (zero synchronous SDL_WaitProcess() stall).",
+  "ass-mod-shader-hotreload compiles shaders on a worker thread.",
+  "ass-mod-projectm does not block the main thread for up to 250 ms on IPC drain or copy PCM over IPC every frame.",
+]
+verifications = [
+  { kind = "manual", target = "mod-shader-hotreload", ref = "TODO: move shadercross compilation to worker thread + frame-time benchmark" },
+]
+draft_notes = "Projectors (4-frame deferred close), async mod .zip extraction, and SDL_InitState file-dialog mutexes are complete; shader-hotreload worker and projectm IPC drain remain."
+
+[[req]]
+id = "REQ-PERF-006"
+title = "Zero memory leaks and Valgrind / ASan / UBSan validation"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-RESILIENCE", "VAL-PERFORMANCE"]
+repos = ["desktop", "tx"]
+paths = [
+  "ass-desktop/src/app/early_alloc.c",
+  "ass-desktop/src/engine/base/allocator.c",
+  "ass-tx/src/tx/main.c",
+]
+statement = "All unit suites must pass leak-free and UB-free under Valgrind Memcheck and sanitizers, with debug runtime allocation tracking."
+acceptance_criteria = [
+  "Allocators.FlecsZeroSizeAndDevTracking and manage.py test desktop --valgrind pass with zero leaks.",
+  "Fix SDL_Mutex leak in ass-tx/src/tx/main.c:265-270 when ass-tx.ini exists.",
+  "early_alloc.c uses atomic monotonic counters snapshotted at the init->runtime boundary (eliminating non-atomic s_active_live_alloc_counter pointer swaps and negative cross-phase live counts).",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Atomic early_alloc.c phase switch completed in Plan 1B; ass-tx startup mutex leak remains for Plan 3."
+
+[[req]]
+id = "REQ-PERF-007"
+title = "GPU/CPU stutter observability and integrated profiler"
+priority = "P2"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-PERFORMANCE"]
+repos = ["desktop", "sdl"]
+paths = [
+  "ass-desktop/src/engine/renderer/gpu_profiler.c",
+  "ass-desktop/src/ui/perf_monitor.cpp",
+  "ass-desktop/src/engine/renderer/renderdoc.c",
+]
+statement = "ASS measures per-scope GPU/CPU timings (forksdl timestamp queries), keeps a 256-frame budget history, shows Top 10 scopes for the latest stutter, and supports RenderDoc/Metal capture."
+acceptance_criteria = [
+  "GpuProfiler.StutterTop10AndHierarchy passes.",
+  "CLI (--gpu-capture) and interactive (Shift+F12) GPU capture produce valid .rdc/.gputrace files.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Covered by GpuProfiler.*."
+
+[[req]]
+id = "REQ-PERF-008"
+title = "Usage-aligned >100 us optimizations (Dynamic Resolution PCIe savings & dual-PC laptop)"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-PORTABILITY"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/base/scene_transition.c",
+  "ass-desktop/src/engine/runtime/video_capture_common.c",
+]
+statement = "Prioritize high-leverage >100 us architectural wins aligned with real streamer workflows—especially 10-20x PCIe/watt savings via dynamic webcam resolution scaling and smooth operation on a portable dual-PC laptop with a USB HDMI capture card."
+acceptance_criteria = [
+  "Dynamic resolution reduces camera capture/processing pixel load when displayed small (e.g., <=640x360 in Gaming scene vs 1080p in Just Chatting).",
+  "USB2/USB3 HDMI capture cards negotiate tolerant modes cleanly without dropping frames on a laptop.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Added from LLSS PERFORMANCE.md; partly backed by Phase4.DynamicResolutionSolverAndSceneTransition and VideoCapture.TolerantModeNegotiationUsb2Fallback."
+
+[[req]]
+id = "REQ-PERF-009"
+title = "UI hang/deadlock heartbeat watchdog, ImGui mod error recovery & per-mod timing stats"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-RESILIENCE", "VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "sdk"]
+paths = ["ass-desktop/src/ui/mod_manager.cpp", "ass-desktop/src/ui/root.cpp", "ass-desktop/src/engine/runtime/mod_loader.c"]
+statement = "The root supervisor ass (ADR-011) monitors a heartbeat from ass-desktop to detect UI freezes/deadlocks (>5 s) and offer Safe Mode restart without dropping ass-tx; ass-desktop guards every ass_mod_render_ui() with Dear ImGui ErrorCheckEndFrameRecover and displays per-mod frame-time statistics (min / avg / max / mdev in ms, ping-style) in Setup -> Mod Manager."
+acceptance_criteria = [
+  "A hung ass-desktop main thread is detected by the supervisor heartbeat and can be restarted in Safe Mode while ass-tx keeps streaming.",
+  "An ImGui Begin/End stack imbalance in a mod is recovered without crashing the studio UI.",
+  "Setup -> Mod Manager displays min / avg / max / mdev ms metrics per loaded mod.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement supervisor heartbeat watchdog, ImGui error recovery, and per-mod ping-style timing stats" },
+]
+draft_notes = "Round 4 #21: complements crash survival with hang/ImGui-stack-imbalance survival."

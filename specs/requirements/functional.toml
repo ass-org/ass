@@ -1,0 +1,1075 @@
+schema_version = 1
+domain = "functional"
+
+[[req]]
+id = "REQ-FUNC-001"
+title = "Video stream survival on GUI process crash"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["desktop", "tx"]
+paths = [
+  "ass-desktop/src/engine/base/tx_client.c",
+  "ass-tx/src/tx/tx_ipc_dispatch.c",
+  "ass-tx/platform/linux/pw/pw_sinks.c",
+  "ass-tx/src/tx-ui/",
+]
+statement = "If the ass-desktop GUI process crashes or is killed during an active stream or recording, ass-tx must keep the video stream alive in CFR freeze-frame mode while the root supervisor ass-launcher spawns/notifies ass-companion-ui (formerly ass-tx-ui) with the auto-stop countdown, allowing seamless reattachment."
+acceptance_criteria = [
+  "On unexpected IPC disconnect without ASS_TX_MSG_BYE while any sink is active, ass-tx enters orphan mode and ass-companion-ui presents recovery controls.",
+  "ass-tx repeats the last received GPU texture at a constant CFR cadence without closing the RTMP/SRT/file muxer.",
+  "A crash occurring before the first video frame is delivered (current_tex == NULL) must still keep the stream/audio alive (No Signal card or equivalent).",
+  "On ass-desktop restart, the user is prompted to reattach to the surviving session or stop it cleanly.",
+]
+verifications = [
+  { kind = "e2e", target = "desktop", ref = "ass-desktop/tests/e2e/test_stream_crash_survival.py" },
+  { kind = "manual", target = "tx", ref = "TODO: add automated tests for ass-companion-ui timeout/reattach and 0-frame crash" },
+]
+draft_notes = "Implemented on Linux once >=1 frame is delivered; macOS video stubbed; tx_vulkan.cpp (No Signal card) is unlinked in meson.build."
+
+[[req]]
+id = "REQ-FUNC-002"
+title = "Audio capture and mixing continuity on GUI process crash"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["tx", "desktop"]
+paths = [
+  "ass-tx/src/tx/tx_audio_mix.c",
+  "ass-tx/src/tx/audio_telemetry.c",
+  "ass-tx/src/tx-ui/ui/root.cpp",
+  "ass-tx/src/shared_ui/ass_audio_mixer_panel.cpp",
+]
+statement = "All OS audio capture, mixing, and encoding must live inside ass-tx so streamer audio (mic, game, apps) continues uninterrupted if ass crashes, while mod audio sources (shm:) fade out cleanly to silence."
+acceptance_criteria = [
+  "OS capture threads (PipeWire/WASAPI/CoreAudio) and the AAC mixer remain active in ass-tx independently of ass.",
+  "A shm:<id> source whose producer disappears performs a 5 ms fade-out to silence without stalling other tracks.",
+  "ass-companion-ui (draft ass-tx-ui) displays live VU meters from ass_tx_audio_shm_t telemetry and supports Mute/Unmute/Gain.",
+]
+verifications = [
+  { kind = "e2e", target = "tx", ref = "ass-tx/tests/test_tx_sim.c" },
+  { kind = "manual", target = "tx", ref = "TODO: fix ass-tx/src/tx-ui/ui/root.cpp leaving telemetry=nullptr and shm_connected=false" },
+]
+draft_notes = "Active bug in ass-tx/src/tx-ui/ui/root.cpp:208-235: telemetry SHM is never opened (VU meters stay blank in ass-tx-ui)."
+
+[[req]]
+id = "REQ-FUNC-003"
+title = "Full audio pipeline: capture, routing, multi-track mixing, and live controls"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["tx", "desktop", "sdk"]
+paths = [
+  "ass-tx/src/tx/tx_audio_mix.c",
+  "ass-tx/platform/linux/pw/pw_audio_route.h",
+  "ass-tx/platform/windows/wasapi_capture.c",
+  "ass-tx/platform/macos/coreaudio_capture.m",
+  "ass-desktop/src/ui/setup_streams_audio.cpp",
+]
+statement = "The system must capture OS devices/streams/processes (default_capture, default_monitor, device:, process:, exclude_process:, shm:), mix N sources into M AAC tracks with ASRC, and adjust gain, mute, and delay live."
+acceptance_criteria = [
+  "Audio sink deletion works via ASS_TX_MSG_SINK_DELETE (is_audio=1).",
+  "Negative sync_offset_ms applies even on multi-input mixed tracks.",
+  "Routing directive parity across Linux, Windows, and macOS (including default_monitor and shm:).",
+  "Hot updates to shm:<id> or sample_rate/channels handle ring reallocation safely.",
+]
+verifications = [
+  { kind = "unit", target = "tx", ref = "ass-tx/tests/test_tx_stress.c" },
+  { kind = "e2e", target = "tx", ref = "ass-tx/tests/test_tx_sim.c" },
+]
+draft_notes = "Three bugs found in ass-tx: SINK_DELETE ignores is_audio, negative delay ignored when num_inputs > 1, hot-update sample_rate/channels/shm mishandled."
+
+[[req]]
+id = "REQ-FUNC-004"
+title = "Simultaneous multi-canvas routing and clean-feed isolation"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/renderer/render_stream.c",
+  "ass-desktop/src/engine/renderer/iterate.c",
+  "ass-desktop/src/ui/setup_streams_audio.cpp",
+]
+statement = "ASS must simultaneously composite multiple video streams (AssVideoStream) with distinct aspect ratios (e.g., 16:9 and 9:16) as well as single-source clean feeds (ASS_FEED_SOURCE_CLEAN) without redundant render targets."
+acceptance_criteria = [
+  "Each AssVideoStream defines width, height, fps, feed_kind, feed_target, and pw_node_name (ass.v.<id>).",
+  "Offscreen render targets are deduplicated per frame by (feed_kind, feed_target, width, height).",
+  "Per-stream visibility matrix toggles each layer independently per output format.",
+  "tex_preview_overscan tracks its owning composite stream ID (preventing same-dimension collisions across streams), stream tiles render whenever streams[idx].tex != NULL, and layout fps_num/fps_den come from AssVideoStream/AssPacer rather than hardcoded 60/1.",
+]
+verifications = [
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t10_multistream_show_hide_preview.txt" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t05_build_profile_from_scratch.txt" },
+]
+draft_notes = "Implemented and covered by t05 and t10. Batch 5 audit: preview_panel.cpp:545,559-560,649-650."
+
+[[req]]
+id = "REQ-FUNC-005"
+title = "Pixel-space scene graph, continuous z_order, and animated transitions"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PORTABILITY", "VAL-PERFORMANCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/base/scene_transition.c",
+  "ass-desktop/src/engine/base/layer_layout.c",
+  "ass-desktop/src/ui/scenes.cpp",
+  "ass-desktop/src/ui/transform_panel.cpp",
+]
+statement = "Layer geometry is stored in canvas pixels with continuous float z_order, per-stream layout overrides, and OBS-Move-Transition-equivalent animated geometric scene transitions over a shared source set—using a unified, motion-design-inspired transition model (avoiding per-scene duration + per-layer easing parameter explosion and asymmetric per-scene in/out delays)."
+acceptance_criteria = [
+  "Transition UX avoids parameter explosion (per-scene durations, per-layer easings, fragmented per-scene in/out delays) in favor of clean motion-design presets/curves.",
+  "Editing transition parameters of a non-live scene marks edit_scn_idx as AssUnsaved, never the live scene.",
+  "Easing and transition mode lists match exactly between the Scenes panel and Inspector Transitions tab.",
+  "Scene Duplicate and Delete operate on edit_scn_idx (never active_scn_idx while live) and enforce unique scene names/entity IDs.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t06_scene_switching_rest.txt" },
+]
+draft_notes = "Move Transitions is a core feature (not a mod). Draft bugs: scenes.cpp:149,162-174,185,216-220,348, easing mismatch with transform_panel.cpp:767, and overly complex per-scene in/out delays."
+
+[[req]]
+id = "REQ-FUNC-006"
+title = "Interactive scene editor: 3-mode gizmos, snapping, rulers, and VCB"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/ui/scene_editor/",
+  "ass-desktop/src/ui/dock_vcb.cpp",
+]
+statement = "The preview canvas provides a cyclic 3-mode gizmo (Resize/Rotate/Crop), point/axis/edge magnetic snapping, pixel rulers/guides, SketchUp-style Value Control Box (VCB), and compact multi-stream layout."
+acceptance_criteria = [
+  "Clicking a handle without dragging (< 3 px) cycles between Resize, Rotate, and Crop.",
+  "Snapped drags align to integer pixels.",
+  "VCB accepts exact X;Y, W;H, angle, crop, and guide values without conflicting with text inputs.",
+  "Hit-testing resolves auto-sized layers (width/height <= 0 -> canvas_w/h, not 1.0f) and checks visible cropped bounds via gizmo_get_layer_visible_bounds().",
+  "Hovering a construction guide only suppresses gizmo left-click/drag when a guide drag starts/is active, never hiding the gizmo, pan/zoom, keyboard nudge, or right-click menu.",
+  "Infinite construction guides use first-class X/Y line snap targets (never pulling to canvas*0.5f), AssLayerStyle 9-slice borders are included consistently across Move/Pivot/Resize/Crop/glue, aspect-locked min-height and crop clamps stay valid, and distance guides align with rotated quads.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t11_rulers_guides_vcb.txt" },
+]
+draft_notes = "Well covered by PreviewSelection/PreviewGizmo and t11. Batch 5 audit: gizmo_draw.cpp:200-206,293-297, preview_panel.cpp:358,718-721, snap.c:83-105, gizmo_overlay.cpp:352,423,604,936."
+
+[[req]]
+id = "REQ-FUNC-007"
+title = "Shader-Only HLSL post-processing filters with @meta reflection"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-PERFORMANCE"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/src/engine/renderer/filter_meta.c",
+  "ass-desktop/src/engine/renderer/shader_compiler.c",
+  "ass-desktop/src/engine/renderer/filters_exec.c",
+  "ass-desktop/src/engine/renderer/filters_registry.c",
+  "ass-desktop/src/ui/filters_panel.cpp",
+]
+statement = "HLSL filters dropped on disk with @filter/@meta/@texture annotations are compiled to SPIR-V/DXIL/MSL, exposed dynamically in the UI, and applied per source or per layer with automatic fallback to error.hlsl."
+acceptance_criteria = [
+  "A broken filter does not interrupt rendering and falls back to error.hlsl.",
+  "Filter enable/disable supports eased animation and direct UBO binding from Flecs memory.",
+  "Ships standard built-in no-code @filter presets including Chroma Key, Color Key, and Luma Key.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t12_filters_mirror_blur.txt" },
+]
+draft_notes = "Covered by FilterMeta.*, ShaderCompiler.*, and t12."
+
+[[req]]
+id = "REQ-FUNC-008"
+title = "Persistent workspaces, live-safe editing, and fullscreen projectors"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/ui/root.cpp",
+  "ass-desktop/src/ui/dock.cpp",
+  "ass-desktop/src/ui/live_panels.cpp",
+  "ass-desktop/src/ui/projector.cpp",
+]
+statement = "The UI provides 4 persistent workspaces (Setup, Sources, Scenes, Live) preserving dock layouts, allows live-safe editing of non-live scenes without switching output, and opens up to 8 fullscreen projectors."
+acceptance_criteria = [
+  "Switching between Setup/Sources/Scenes/Live preserves DockSpace split ratios.",
+  "All WIP-marked panels (Quick Hot Edits, Recording & Storage, Audio Matrix) are either completed or explicitly scoped out of MVP.",
+]
+verifications = [
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t07_workspaces_and_fullscreen.txt" },
+]
+draft_notes = "Several panels still show WIP banners in the draft."
+
+[[req]]
+id = "REQ-FUNC-009"
+title = "Core native sources: Image, Procedural Surface, Camera, and ASS UI Capture"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/runtime/capture_supervisor.c",
+  "ass-desktop/src/ui/sources.cpp",
+  "ass-desktop/src/ui/source_modals.cpp",
+]
+statement = "ASS natively includes Image, HLSL Procedural Surface, Camera (never-die supervisor + qv4l2-style controls + USB2 fallback), and ASS UI Capture sources."
+acceptance_criteria = [
+  "A hot-unplugged/replugged camera recovers automatically via capture_supervisor.c without crashing.",
+  "Image sources <= 50 MB can be imported into portable profiles.",
+  "Procedural Surface includes basic solid-color and gradient presets.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Covered by CaptureSupervisor.* and VideoCapture.*; Linux V4L2 implementation/controls should reference qv4l2 source code."
+
+[[req]]
+id = "REQ-FUNC-010"
+title = "Missing native sources: OS screen/window capture and Media player"
+priority = "P0"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PORTABILITY", "VAL-PERFORMANCE"]
+repos = ["desktop"]
+paths = ["ass-desktop/src/ui/source_modals.cpp"]
+statement = "As an all-batteries-included desktop streaming app, ASS must natively provide OS screen/window capture (PipeWire Portal on Linux, WGC-only + USB/HDMI capture cards on Windows without signed anti-cheat DLL injection, ScreenCaptureKit on macOS) and a lightweight local Media file source (focused on infinite loops, restart-on-show, and close-when-inactive; no interlaced Yadif/Bob deinterlacing)."
+acceptance_criteria = [
+  "Screen and window capture works across Linux (Wayland/X11), Windows (WGC-only, no graphics-hook DLL injection), and macOS.",
+  "Local media playback integrates into the scene source graph and ass-tx audio routing with loop, restart-on-show, and close-when-inactive support, preserving alpha-channel codecs (e.g., VP9/ProRes 4444/WebM) for overlays and stingers.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: design and implement Screen/Window capture and Media source (currently WIP in source_modals.cpp)" },
+]
+draft_notes = "Major draft gap: both entries exist only as WIP placeholders; Linux screen capture should study KDE Spectacle source code."
+
+[[req]]
+id = "REQ-FUNC-011"
+title = "Official mod sources: out-of-process Browser (CEF) and Audio Visualizer (ProjectM)"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-RESILIENCE"]
+repos = ["mod-browser-source", "mod-projectm"]
+paths = ["ass-mod-browser-source/", "ass-mod-projectm/"]
+statement = "Official mods provide an out-of-process browser source (CEF) and an out-of-process audio-reactive visualizer (libprojectM) that also serve as advanced SDK reference implementations."
+acceptance_criteria = [
+  "A crash in the CEF or OpenGL/ProjectM helper process does not crash ass or ass-tx.",
+]
+verifications = [
+  { kind = "static", target = "mod-browser-source", ref = "ass/scripts/manage_lib/ass/mods.py" },
+  { kind = "static", target = "mod-projectm", ref = "ass/scripts/manage_lib/ass/mods.py" },
+]
+draft_notes = "Implemented in draft and migrated onto shared ass-sdk/include/ass/ass_mod_host_ipc.h in Plan 2C (commits 7c8ab64, 66f3beb)."
+
+[[req]]
+id = "REQ-FUNC-012"
+title = "Profile management, JSON persistence, and unified AssUnsaved tracking"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/base/profile_io.c",
+  "ass-desktop/src/ui/profiles.cpp",
+  "ass-desktop/src/ui/changes.cpp",
+]
+statement = "Users can create, duplicate, rename, delete, and save unified profiles (intentionally combining stream/audio settings and scene collections in profile.json rather than splitting them); all unsaved edits are tracked via AssUnsaved and guarded on exit."
+acceptance_criteria = [
+  "Profile switching is locked while streaming or recording is active.",
+  "Closing the app with unsaved changes opens the Save / Discard / Restore modal.",
+  "Discard All in the unsaved-changes modal clears ALL AssUnsaved entities without a 64-item cap and never triggers ecs_quit() while count_remaining_unsaved(world) > 0.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t13_reload_saved_profile.txt" },
+]
+draft_notes = "Covered by Profile.*, CloseUnsavedModal.*, and t13. Batch 5 audit: changes.cpp:113-191,280-286."
+
+[[req]]
+id = "REQ-FUNC-013"
+title = "Unified keybindings (profile & global) and .mo internationalization"
+priority = "P2"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-PORTABILITY"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/src/engine/base/keybindings_engine.c",
+  "ass-desktop/src/ui/keybindings.cpp",
+  "ass-desktop/src/ui/i18n.c",
+]
+statement = "Keybindings support per-profile and global OS scopes with conflict detection, and UI strings (core and mods) support live GNU .mo catalog switching."
+acceptance_criteria = [
+  "Mods can register their own .mo catalogs via ass_i18n_gettext/ngettext.",
+  "i18n loader parses the .mo empty-key Plural-Forms header (supporting 3-6 plural forms such as Polish, Czech, and Arabic) instead of hardcoding fr/ja/ru rules.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Covered by Keybindings.* and I18n.* (bounded recursive-descent Plural-Forms evaluator and deferred .mo retirement completed in Plan 1B)."
+
+[[req]]
+id = "REQ-FUNC-014"
+title = "Native mod lifecycle: discovery, shadow-copy hot-reload, and installation"
+priority = "P0"
+status = "partial"
+actors = ["ACT-MODDER", "ACT-STREAMER"]
+values = ["VAL-ECOSYSTEM", "VAL-RESILIENCE"]
+repos = ["desktop", "sdk", "mod-shader-hotreload", "mod-skel-source"]
+paths = [
+  "ass-desktop/src/engine/runtime/mod_loader.c",
+  "ass-desktop/src/engine/runtime/mod_staging.c",
+  "ass-desktop/src/ui/mod_manager.cpp",
+  "ass-mod-shader-hotreload/",
+]
+statement = "Native mods are discovered dynamically, shadow-copied for lock-free live recompilation while preserving ECS component state, and managed in Setup -> Mod Manager."
+acceptance_criteria = [
+  "Rebuilding a running mod triggers a gen N+1 hot-reload while preserving ECS entity/component data.",
+  "Heavy companion directories (host/<arch>/) do not slow down shadow copying.",
+  "Live HLSL compilation (ass-mod-shader-hotreload) runs off the main thread without stalling the compositor.",
+]
+verifications = [
+  { kind = "e2e", target = "desktop", ref = "ass-desktop/tests/e2e/test_mod_hotreload.py" },
+]
+draft_notes = "Hot-reload covered by e2e_hotreload; shader-hotreload currently blocks main thread and omits ass_mod_get_version/get_abi_version."
+
+[[req]]
+id = "REQ-FUNC-015"
+title = "Post-crash Safe Mode before session resume prompt"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-SECURITY"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/app/early_crash.c",
+  "ass-desktop/src/engine/runtime/sdl_init_quit.c",
+  "ass-desktop/src/ui/dock_modals.cpp",
+]
+statement = "If the previous session left a crash marker (early_crash / session.lock), ass boots in Safe Mode with native mods disabled and notifies the user before prompting to resume ass-tx."
+acceptance_criteria = [
+  "In Safe Mode, no third-party mod is loaded automatically on startup.",
+  "The ass-tx recovery prompt waits until Safe Mode notice is acknowledged.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Covered by SessionLock.* and SafeMode.*."
+
+[[req]]
+id = "REQ-FUNC-016"
+title = "Deterministic automation via timelines, CLI, Flecs REST, and named widgets"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-AUTOMATION"]
+values = ["VAL-AUTOMATION"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/src/app/cli.c",
+  "ass-desktop/src/engine/runtime/timeline.c",
+  "ass-desktop/src/ui/ui_automation.cpp",
+]
+statement = "ASS can be driven end-to-end without human intervention via CLI/env flags, AssPacer-synced timeline scripts, Flecs REST API, and named-widget UI automation."
+acceptance_criteria = [
+  "All 29 timeline actions (ECS, PNG/GPU captures, ui_dump_layout, ui_click/drag/type) work in simulation, realtime, and interactive modes.",
+  "Extend timeline syntax with semantic actions (load_profile, start_recording, stop_recording, start_stream, stop_stream) so scripts do not have to click UI buttons.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/run_functional_tests.py" },
+]
+draft_notes = "Strong foundation for functional tests and ass-www automation."
+
+[[req]]
+id = "REQ-FUNC-017"
+title = "Automated ass-www showcase pipeline on every release"
+priority = "P1"
+status = "gap"
+actors = ["ACT-AUTOMATION"]
+values = ["VAL-AUTOMATION"]
+repos = ["ass", "desktop", "www"]
+paths = [
+  "ass-www/flat1/public/",
+  "ass-desktop/tests/functional/run_functional_tests.py",
+]
+statement = "On every release, an automated pipeline must capture the 4 workspace screenshots in .webp (ws-setup.webp, ws-sources.webp, ws-scenes.webp, ws-live.webp), record short 5-10 s feature clips (dual-canvases, sources-wall, isolated-daemon, etc.), record 1..N named demo clips for every @filter HLSL shader, every transition, and every mod (for a curated searchable gallery with lightweight thumbnails), and populate real versions/SHA-256 checksums in ass-www."
+acceptance_criteria = [
+  "A dedicated manage.py / script command produces the 4 .webp images and feature video clips unattended.",
+  "Each @filter HLSL, each transition, and each mod can ship an adjacent timeline file defining 1..N named @clip sequences to auto-render demo videos.",
+  "Download metadata in ass-www is generated from real release artifacts (zero hardcoded 0.9.4 placeholders).",
+]
+verifications = [
+  { kind = "manual", target = "www", ref = "TODO: build timeline script + ass-www/flat1/public/ export pipeline" },
+]
+draft_notes = "Building blocks (--record-ui-out, --mouse-mode human, screenshots) exist, but the dedicated release-to-www pipeline is missing."
+
+[[req]]
+id = "REQ-FUNC-018"
+title = "Live muxing controls and complete ass-companion-ui (draft ass-tx-ui) recovery companion"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["tx", "sdk"]
+paths = [
+  "ass-tx/src/tx/encoder.c",
+  "ass-tx/src/tx-ui/",
+  "ass-tx/src/shared_ui/ass_audio_mixer_panel.cpp",
+]
+statement = "Users and mods can insert chapter markers (MUX_MARKER) or split recordings (MUX_SPLIT), and ass-companion-ui (draft ass-tx-ui) provides full orphan control (countdown, SHM audio VU meters, per-sink stop, relaunch ass-desktop)."
+acceptance_criteria = [
+  "ass-companion-ui opens audio telemetry SHM and renders live VU meters.",
+  "SINK_LIST_RESP or a dedicated message exposes exact audio-to-video track mappings without substring heuristics ('vod'/'music').",
+]
+verifications = [
+  { kind = "e2e", target = "tx", ref = "ass-tx/tests/test_tx_sim.c" },
+]
+draft_notes = "ass-tx-ui currently hardcodes shm_connected=false and uses a 'vod'/'music' substring heuristic."
+
+[[req]]
+id = "REQ-FUNC-019"
+title = "In-stream mod overlays, mini-games, and viewer-triggered live events"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-RESILIENCE"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-sdk/include/ass/ass_ecs_traits.h",
+  "ass-desktop/src/engine/runtime/mod_hooks.c",
+]
+statement = "Mods can render interactive in-stream elements (chatboxes, overlays, mini-games) directly into the broadcast canvas and trigger live scene/layer/filter alterations from viewer events."
+acceptance_criteria = [
+  "Mods can register in-stream renderables/sources and subscribe to viewer-event triggers via ECS/SDK.",
+  "Viewer-triggered scene or filter changes animate smoothly without interrupting the live stream.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Implemented in Plan 2B (AssViewerEvent queue, AssViewerTrigger relationships, rate limiter, Mute & Flush All raid controls; verified by ViewerEvents.RateLimitCooldownMuteAndRaidFlush)."
+
+[[req]]
+id = "REQ-FUNC-020"
+title = "Live-hackable Remote Helper mode over REST / WebSocket"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-ECOSYSTEM", "VAL-RESILIENCE"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/src/engine/runtime/world.c",
+  "ass-desktop/src/remote_gw/remote_gw_core.c",
+  "ass-desktop/src/remote_gw/main.c",
+]
+statement = "The streamer or an authorized remote helper can inspect and live-edit ECS scene/mod state during a stream via Flecs REST/WebSocket without recompiling or restarting ASS."
+acceptance_criteria = [
+  "Human-readable ECS naming and metadata reflection allow live inspection and modification via REST/WebSocket.",
+  "Remote mutations obey coarse live locks and security boundaries (REQ-SEC-010).",
+]
+verifications = [
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t06_scene_switching_rest.txt" },
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Flecs REST Explorer runs loopback-only on 127.0.0.1:27750; remote exposure is guarded by ass-remote-gw (PIN -> 256-bit Bearer token, read vs control scopes, REQ-SEC-010)."
+
+[[req]]
+id = "REQ-FUNC-021"
+title = "Strict USB-stick portability and side-by-side duplication upgrade wizard"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PORTABILITY", "VAL-RESILIENCE"]
+repos = ["desktop", "ass"]
+paths = [
+  "ass-desktop/src/engine/runtime/paths.c",
+  "ass-desktop/src/ui/profiles.cpp",
+]
+statement = "ASS runs unzip-and-play from a USB stick on leased computers with software, mods, and config in one versioned folder, and upgrades via a first-run wizard that duplicates a previous config side-by-side rather than mutating it in place."
+acceptance_criteria = [
+  "Portable mode (--portable / ass.tag containing 'portable') keeps 100% of state inside the portable folder.",
+  "First-run import wizard copies an existing installation's config into the new version folder, leaving the working older version untouched.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+  { kind = "manual", target = "desktop", ref = "TODO: implement first-run side-by-side config duplication wizard" },
+]
+draft_notes = "Portable paths are implemented; the side-by-side duplication upgrade wizard from LLSS is missing."
+
+[[req]]
+id = "REQ-FUNC-022"
+title = "Command Palette (omni-search) in desktop UI"
+priority = "P2"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM"]
+repos = ["desktop", "sdk"]
+paths = ["ass-desktop/src/ui/"]
+statement = "A keyboard-driven Command Palette (omni-search) lets streamers and modders quickly jump to actions, scenes, sources, settings, and mod-registered commands."
+acceptance_criteria = [
+  "Global shortcut opens a fuzzy-searchable palette covering core actions, scene switches, and mod commands.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: design Command Palette registry in libass-ui / ass-sdk" },
+]
+draft_notes = "Added from LLSS GOALS-scratchpad (priority 4 among LLSS items)."
+
+[[req]]
+id = "REQ-FUNC-023"
+title = "Built-in multi-streamer / remote guest feed helpers (vdo.ninja / WebRTC)"
+priority = "P2"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-ECOSYSTEM", "VAL-PORTABILITY"]
+repos = ["desktop", "mod-browser-source"]
+paths = ["ass-mod-browser-source/"]
+statement = "To deliver an all-batteries-included experience, ASS should provide first-class helpers or presets for remote guest feeds and multi-streamer collaboration (such as vdo.ninja or lightweight WebRTC)."
+acceptance_criteria = [
+  "Streamers can add a remote guest feed in a few clicks without complex manual browser-source URL/audio routing.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: define vdo.ninja / guest-feed helper scope" },
+]
+draft_notes = "Added from LLSS GOALS-scratchpad ('all batteries included' for streamers)."
+
+[[req]]
+id = "REQ-FUNC-024"
+title = "Usage-aligned Dynamic Resolution (Just Chatting vs Gaming) and aesthetic transition freeze"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/engine/base/scene_transition.c",
+  "ass-desktop/src/engine/runtime/capture_supervisor.c",
+]
+statement = "Sources like webcams automatically adapt their capture/processing resolution to the largest displayed size in the active scene (e.g., 1080p in Just Chatting vs <=640x360 in Gaming), with an optional intentional aesthetic freeze/effect masking the brief hardware renegotiation."
+acceptance_criteria = [
+  "Phase4.DynamicResolutionSolverAndSceneTransition passes.",
+  "An opt-in UI toggle lets streamers enable/disable dynamic resolution and choose the transition freeze effect.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Solver exists in draft (Phase4.DynamicResolutionSolverAndSceneTransition); intentional aesthetic freeze effect and UI toggle from LLSS PERFORMANCE.md remain to verify."
+
+[[req]]
+id = "REQ-FUNC-025"
+title = "Native Text Source (FreeType/HarfBuzz/FriBidi), Retro Text FX & Multi-Media Drop Router"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-PORTABILITY"]
+repos = ["desktop", "assets", "sdk"]
+paths = [
+  "ass-desktop/src/engine/runtime/sdl_event.c",
+  "ass-desktop/src/engine/renderer/shader_compiler.c",
+]
+statement = "ASS provides a native Text source (ASS_SOURCE_TEXT) using FriBidi + HarfBuzz + FreeType (hybrid RGBA8 NORMAL vs cached SDF with override, RTL, color emojis, .txt hot-reload, tokens {time}/{date}/{fps}/{scene}/{timecode}), bundled categorized free fonts (zero system-font dependency), legally clean Retro Text FX generic HLSL filters, and an extensible multi-media drag-and-drop router."
+acceptance_criteria = [
+  "Bundled free fonts (OFL/Apache 2.0) are categorized (sans/serif/mono/retro_display/script/pixel) with FreeType visual preview.",
+  "Generic HLSL filters (outline, drop shadow, 3D extrusion, chrome/neon, deformations) are reusable by modders and audio-reactive via builtin:audio.",
+  "SDL_EVENT_DROP_FILE routes .zip mods, .txt (<512 B -> Text source), images, videos, and URLs cleanly.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement ASS_SOURCE_TEXT phased plan (text_source_plan.md)" },
+]
+draft_notes = "Detailed architecture already planned in text_source_plan.md (avoid trademarked 'WordArt' naming)."
+
+[[req]]
+id = "REQ-FUNC-026"
+title = "Zero-friction Day-2..5 persistent audio wiring across all 3 OSes"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["desktop", "tx"]
+paths = [
+  "ass-tx/platform/linux/pw/pw_audio_route.h",
+  "ass-tx/platform/windows/wasapi_capture.c",
+  "ass-tx/platform/macos/coreaudio_capture.m",
+]
+statement = "After initial setup, streamers must be able to re-stream on subsequent days with minimal manual audio re-wiring across PipeWire, WASAPI, and CoreAudio, even as devices/apps restart or reconnect."
+acceptance_criteria = [
+  "ass or a non-intrusive sidecar reliably reconnects configured audio sources to ass-tx inputs across restarts and device hotplugs.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: design cross-OS Day-2..5 audio wiring & auto-reconnect UX" },
+]
+draft_notes = "Highlighted in ~/next as a key usability requirement for streamers."
+
+[[req]]
+id = "REQ-FUNC-027"
+title = "Linked/grouped layers without texture flattening & compute-shader FX"
+priority = "P2"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-PERFORMANCE"]
+repos = ["desktop", "sdk"]
+paths = ["ass-desktop/src/engine/base/scene_transition.c"]
+statement = "Layers can be grouped/linked in position/transform without flattening the group into an intermediate render texture (preserving per-layer animated move transitions across scenes), alongside compute-shader filter support."
+acceptance_criteria = [
+  "Grouped layers move/transform together while retaining individual z_order and scene-transition interpolation.",
+  "Filter pipeline supports compute shaders in addition to fragment shaders.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: design non-flattening layer groups and compute-shader filter pass" },
+]
+draft_notes = "From ~/next feature list (differentiator vs OBS)."
+
+[[req]]
+id = "REQ-FUNC-028"
+title = "Practical per-OS User Guide for external Audio DSP tools (anti-NIH)"
+priority = "P2"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PORTABILITY", "VAL-RESILIENCE"]
+repos = ["ass", "desktop"]
+paths = ["ass/docs/"]
+statement = "Instead of reimplementing an in-app VST/audio-DSP host, ASS intentionally delegates advanced audio DSP (noise suppression, EQ, compression, sidechain ducking) to dedicated external OS tools and provides a real, practical step-by-step per-OS User Guide (EasyEffects on Linux, and vetted equivalents on Windows and macOS)."
+acceptance_criteria = [
+  "Practical User Guide covers Linux (EasyEffects + PipeWire virtual sink), Windows, and macOS with screenshots/wiring steps.",
+  "Day-2..5 audio wiring (REQ-FUNC-026) reliably reconnects to those external virtual audio outputs.",
+]
+verifications = [
+  { kind = "manual", target = "ass", ref = "TODO: write per-OS external Audio DSP User Guide (EasyEffects on Linux, etc.)" },
+]
+draft_notes = "Intentional anti-NIH decision: external OS audio tools outperform built-in OBS DSP."
+
+[[req]]
+id = "REQ-FUNC-029"
+title = "OS Video Loopback / Virtual Camera output (low priority)"
+priority = "P2"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PORTABILITY"]
+repos = ["tx", "desktop"]
+paths = ["ass-tx/platform/"]
+statement = "As a low-priority convenience feature, ass-tx can output a selected AssVideoStream to an OS virtual camera / video loopback device (PipeWire/v4l2loopback on Linux, Virtual Camera on Windows, CoreMediaIO Camera Extension on macOS)."
+acceptance_criteria = [
+  "Composited stream appears as a selectable webcam in browser/video-call apps across Linux, Windows, and macOS.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: design low-priority OS video loopback sink in ass-tx" },
+]
+draft_notes = "Added as P2 low-priority requirement from SDK completeness review."
+
+[[req]]
+id = "REQ-FUNC-030"
+title = "Native Multi-RTMP fan-out & generic FFmpeg pipe/FFV1 output for power users"
+priority = "P2"
+status = "proposed"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-RESILIENCE", "VAL-ECOSYSTEM"]
+repos = ["tx", "ffmpeg"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-ffmpeg/scripts/common.sh"]
+statement = "Keep stream outputs rock-solid and native inside ass-tx (non-moddable), adding low-priority Multi-RTMP fan-out (reusing encoded packets where possible) and a generic raw/FFV1/NUT or compressed pipe output so power users or mods can attach an external arbitrary ffmpeg binary for exotic workflows."
+acceptance_criteria = [
+  "ass-ffmpeg remains freely redistributable (LGPL/compatible).",
+  "Generic pipe/FFV1/NUT output lets an external ffmpeg process consume composited video+audio cleanly without modifying ass-tx.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: design Multi-RTMP packet sharing and generic pipe/NUT/FFV1 sink in ass-tx" },
+]
+draft_notes = "Non-priority native extension in ass-tx; avoids opening ass-tx muxers to untrusted mod code."
+
+[[req]]
+id = "REQ-FUNC-031"
+title = "Source Record + offline scene re-composition / NLE project export"
+priority = "P2"
+status = "proposed"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-RESILIENCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "tx"]
+paths = ["ass-desktop/src/engine/renderer/render_stream.c", "ass-tx/src/tx/encoder.c"]
+statement = "Extend clean-feed Source Record (ASS_FEED_SOURCE_CLEAN) and Instant Replay ('Instant Montage': flushing circular clean-feed buffers to disk) by exporting a scene-composition timeline / NLE project file (e.g., Blender / OTIO / Shotcut)—potentially one project file per scene referencing the same clean feeds—and evaluate reusing ASS's transition engine offline as a Blender/NLE plugin."
+acceptance_criteria = [
+  "Recorded clean feeds pair with a machine-readable timeline/NLE file reproducing scene geometry, layer order, and transition timings.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: design scene-composition timeline export alongside clean-feed recording" },
+]
+draft_notes = "Captured from ~/next ('footage / blender video') and user feedback."
+
+[[req]]
+id = "REQ-FUNC-032"
+title = "Native Replay Buffer in ass-tx (callable by user or mod triggers)"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-RESILIENCE", "VAL-ECOSYSTEM"]
+repos = ["tx", "sdk", "desktop"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-sdk/include/tx/ass_tx_protocol.h"]
+statement = "Replay Buffer is implemented natively inside ass-tx (circular RAM ring of encoded video+audio packets pruned cleanly from IDR I-frame to I-frame) and triggered via hotkey or ASS_TX_MSG_REPLAY_SAVE IPC—not managed by third-party mods."
+acceptance_criteria = [
+  "Triggering Replay Save muxes the last N seconds to disk without dropping frames or re-encoding.",
+  "Mods (e.g., auto-clipper or viewer triggers) can request a replay save via an ass-sdk helper.",
+  "Bonus: optional smooth slow-motion playback (variable speed) of the replay buffer.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: add circular AVPacket ring and REPLAY_SAVE IPC command in ass-tx" },
+]
+draft_notes = "Native in ass-tx; mods only trigger saves via SDK."
+
+[[req]]
+id = "REQ-FUNC-033"
+title = "Native Audio Monitoring output in ass-tx (per-source headphone routing)"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["tx", "desktop"]
+paths = ["ass-tx/src/tx/tx_audio_mix.c"]
+statement = "ass-tx natively supports local audio monitoring playback to a user-selected OS output device (headphones/speakers) or virtual return bus with per-source monitor mode (Off, Monitor Only, Monitor and Output), independent monitor gain, and mix-minus exclusion (e.g., sending streamer mic+game audio back to a vdo.ninja/remote guest without the guest's own voice)—kept rock-solid inside ass-tx rather than delegated to mods."
+acceptance_criteria = [
+  "Streamers can hear alerts, browser sources, or mic monitoring locally with low latency without forcing those sources into every stream track.",
+  "A single monitor/return bus can exclude all vdo.ninja / browser-guest audio sources (mix-minus) for 1 or N remote guests (vdo.ninja handles N-way mix-minus among guests).",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: design local audio monitoring playback sink in ass-tx" },
+]
+draft_notes = "Identified from OBS Audio Monitor gap; intentionally native in ass-tx."
+
+[[req]]
+id = "REQ-FUNC-034"
+title = "Native Downstream Keyer (DSK) & Regulatory Disclosure Overlay (#Publicité / Ad)"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-ECOSYSTEM"]
+repos = ["desktop"]
+paths = ["ass-desktop/src/engine/renderer/render_stream.c", "ass-desktop/src/ui/"]
+statement = "ASS provides a native Downstream Keyer (e.g., a special always-on-top AssScene rendered above all active scenes) plus a dedicated, ergonomic regulatory disclosure feature (e.g., 'Collaboration commerciale' / '#Publicité' / '#Ad') with 1-click toggling and compliant styling—avoiding manual generic Text+Transform setup."
+acceptance_criteria = [
+  "Global DSK layers persist across all scene switches without duplicating layers per scene.",
+  "Regulatory disclosure toggle renders a compliant, legible badge/banner with minimal user setup.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: design always-on-top DSK scene/layer stack and regulatory disclosure UI" },
+]
+draft_notes = "Covers OBS Downstream Keyer workflow + French/EU regulatory compliance UX."
+
+[[req]]
+id = "REQ-FUNC-035"
+title = "Non-NN Smart Adaptive Green Screen (GPU background sampling & daylight drift)"
+priority = "P2"
+status = "proposed"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "sdk"]
+paths = ["ass-desktop/src/engine/renderer/filters_exec.c"]
+statement = "Provide a lightweight non-neural-network smart Chroma Key filter that samples background regions (user-placed edge rectangles or temporal-average static-background heuristic), auto-fits a uniform or gradient key color, ignores transient foreground occlusion, and slowly adapts to natural daylight color drift over multi-hour streams."
+acceptance_criteria = [
+  "Filter runs purely on GPU with negligible frame-time overhead compared to NN segmentation.",
+  "Transient occlusion (person crossing sampling zone) does not corrupt the key color.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: design non-NN adaptive green-screen GPU shader/algorithm" },
+]
+draft_notes = "Smart middle ground between static Chroma Key and heavy NN background removal."
+
+[[req]]
+id = "REQ-FUNC-036"
+title = "Stereo-to-Dual-Mono XLR channel splitting in ass-tx and UI"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["tx", "desktop"]
+paths = ["ass-tx/src/tx/tx_audio_mix.c", "ass-desktop/src/ui/setup_streams_audio.cpp"]
+statement = "Many audio interfaces expose a single stereo pair carrying two synchronous mono XLR microphones (L = Mic 1, R = Mic 2). ass-tx and the Setup Audio UI must support splitting a stereo capture into independent mono channels before volume control, stream routing, and separate local recording."
+acceptance_criteria = [
+  "A stereo OS capture slot can be split into independent L-only / R-only mono sources with separate gain, mute, and track routing.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: add stereo-to-dual-mono channel splitter in ass-tx and UI" },
+]
+draft_notes = "Essential for dual-XLR USB interfaces; replaces unneeded stereo balance control."
+
+[[req]]
+id = "REQ-FUNC-037"
+title = "Stream-ready default profile & showcase assets out of the box"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-RESILIENCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "assets"]
+paths = ["ass-desktop/data/init/", "ass-assets/"]
+statement = "Ship a polished, stream-ready default profile and default assets demonstrating ASS's scene-composition capabilities (multi-layer layout, frames, filters, transitions) so a streamer can launch ASS and start a clean, presentable stream immediately."
+acceptance_criteria = [
+  "First-run seeded default profile looks complete and ready to broadcast out of the box.",
+  "Default assets showcase 9-slice frames, fonts, and sample scenes without external downloads.",
+]
+verifications = [
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t13_reload_saved_profile.txt" },
+]
+draft_notes = "Requested as a key onboarding & showcase asset."
+
+[[req]]
+id = "REQ-FUNC-038"
+title = "Drag-and-drop Asset Packs & optional preconfigured demo profiles (catalog + clip rendering)"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-ECOSYSTEM", "VAL-AUTOMATION", "VAL-SECURITY"]
+repos = ["desktop", "assets", "www"]
+paths = ["ass-desktop/src/engine/runtime/sdl_event.c", "ass-desktop/src/ui/mod_manager.cpp"]
+statement = "Users can download from a catalog site and drag-and-drop onto ASS not only mods, but also standardized Asset Packs (fonts, 9-slice frames, @filter HLSL shaders, media) with optional preconfigured demo profiles—and a standardized asset+profile pack drives automated @clip <name> rendering (REQ-FUNC-017)."
+acceptance_criteria = [
+  "SDL_EVENT_DROP_FILE routes asset-pack archives cleanly alongside mods, validating entries against Zip-Slip (REQ-SEC-006).",
+  "Asset packs can optionally include ready-to-import demo profiles referencing the pack's assets/filters.",
+  "Automated @clip <name> showcase rendering uses a standardized asset+profile pack so every filter and mod clip has deterministic profile/scene context.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: define standardized asset+profile pack manifest and drop-router handler" },
+]
+draft_notes = "Connects REQ-FUNC-017 showcase rendering, REQ-FUNC-025 drop router, and REQ-SEC-006 safe archive extraction."
+
+[[req]]
+id = "REQ-FUNC-039"
+title = "Network resilience in ass-tx: RTMP/SRT auto-reconnect, congestion/dynamic bitrate & Live health traffic-light UI"
+priority = "P0"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-RESILIENCE", "VAL-PERFORMANCE"]
+repos = ["tx", "desktop"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-desktop/src/ui/live_panels.cpp"]
+statement = "ass-tx automatically reconnects dropped RTMP/SRT streams with exponential backoff (never disrupting local recording), supports optional congestion-aware dynamic bitrate (recognizing CBR is suboptimal for software-dev/low-motion streams despite Twitch defaults), and reports detailed per-sink mux/network telemetry to ass-desktop Live mode behind a simple green/yellow/red health heuristic with an expandable technical-details popup (including OS socket/SRT queue metrics where available unprivileged)."
+acceptance_criteria = [
+  "Transient network drops trigger exponential-backoff RTMP/SRT reconnect without interrupting active local file recordings.",
+  "Live UI displays a color-coded health indicator (green/yellow/red + accessible label) derived from render, encode, and network drop metrics, plus a details button for advanced stats (kbps, RTT/congestion, reconnects, queue depth).",
+  "Distinguishes render drops, encode drops, and network drops cleanly.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: implement RTMP/SRT auto-reconnect, mux/network telemetry IPC, and Live health heuristic" },
+]
+draft_notes = "Round 4 #18: CBR vs dynamic bitrate note + accessible health heuristic."
+
+[[req]]
+id = "REQ-FUNC-040"
+title = "Disk-full (ENOSPC) protection, low-disk alert & isolated local recording auto-stop"
+priority = "P0"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["tx", "desktop"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-desktop/src/ui/notifications.cpp", "ass-desktop/src/ui/dock_modals.cpp"]
+statement = "On critically low disk space, ass-desktop raises a notification whose click opens the Record control popup (showing Stop buttons), and ass-tx can auto-stop local file sinks before exhaustion. If ENOSPC still occurs, ass-tx isolates the failure cleanly (even with a partial file) without crashing or interrupting any live RTMP/SRT stream or other sinks—using decoupled per-sink async muxer queues when sharing an encoder (av_packet_ref)."
+acceptance_criteria = [
+  "Low-disk warning triggers a clickable notification opening the Record popup (dock_modals.cpp).",
+  "Critical disk threshold triggers clean local-recording auto-stop in ass-tx while live RTMP/SRT streams continue uninterrupted.",
+  "An ENOSPC error on one file sink never stalls or drops other sinks (shared encoders fan out via av_packet_ref into independent bounded async muxer queues).",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: add ENOSPC fault-injection test and per-sink async muxer isolation in ass-tx" },
+]
+draft_notes = "Round 4 #19: isolates file ENOSPC from live RTMP/SRT streams."
+
+[[req]]
+id = "REQ-FUNC-041"
+title = "OS sleep inhibition while live/recording, safe wake-up dt clamping, per-monitor HiDPI & accessible tallies"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["desktop"]
+paths = ["ass-desktop/src/engine/runtime/pacer.c", "ass-desktop/src/engine/runtime/sdl_iterate.c", "ass-desktop/src/ui/theme.cpp"]
+statement = "ASS inhibits OS screen-saver/sleep (SDL_DisableScreenSaver / OS inhibit) strictly while at least one stream or recording is active (allowing normal OS sleep when idle), survives OS sleep/wake while idle without dt-jump animation explosions (clamping dt against Windows QPC jumps), supports per-monitor HiDPI scaling, and uses color-blind-safe status indicators (shape/label in addition to red/green color)."
+acceptance_criteria = [
+  "Screen-saver/sleep inhibition is enabled iff active_sinks_mask != 0 and released immediately when idle.",
+  "Waking from OS suspend clamps frame dt and resets pacer anchors so shaders, transitions, and timers never burst-advance.",
+  "Mixed-DPI multi-monitor setups scale crisply and status tallies do not rely on red/green hue alone.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: add sleep-jump dt clamp unit test and verify SDL_DisableScreenSaver gating" },
+]
+draft_notes = "Round 4 #22: guards Windows QPC sleep jump, OS sleep inhibition, HiDPI, and accessibility."
+
+[[req]]
+id = "REQ-FUNC-042"
+title = "1-click sanitized diagnostic bundle (.zip) export & opt-in crash auto-upload"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-SECURITY", "VAL-RESILIENCE"]
+repos = ["desktop", "ass"]
+paths = ["ass-desktop/src/app/early_crash.c", "ass-desktop/src/ui/dock.cpp"]
+statement = "Provide both a 1-click 'Export Diagnostic Bundle (.zip)' for manual GitHub issue reports (collecting supervisor logs, crash dumps, OS/GPU/driver/encoder info, mod list + SHA-256, and auto-redacted profile.json/ass-tx.ini with zero secrets/keys/usernames) and optional consent-gated crash-handler auto-upload integration."
+acceptance_criteria = [
+  "Exported .zip automatically strips/redacts all secrets, stream URLs, OAuth tokens, and user-identifying paths.",
+  "Any automatic crash upload is strictly opt-in with explicit user consent.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement sanitized diagnostic bundle exporter and evaluate opt-in crash upload tool" },
+]
+draft_notes = "Round 4 #25: supports both manual GitHub issue bundles and opt-in crash upload."
+
+[[req]]
+id = "REQ-FUNC-043"
+title = "Portable hardware encoder auto-remapping across machines"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PORTABILITY", "VAL-RESILIENCE"]
+repos = ["tx", "desktop"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-desktop/src/ui/setup_streams_audio.cpp"]
+statement = "When a portable profile created on one GPU vendor (e.g., h264_nvenc) is opened on another machine (Intel/AMD/Apple Silicon/VM), ass-tx and ass-desktop gracefully remap to the best available hardware encoder (or libx264 fallback) with a clear non-destructive notice instead of failing."
+acceptance_criteria = [
+  "Opening a profile requesting an unavailable hardware encoder falls back cleanly to an available encoder on the current host without corrupting the saved encoder preference on disk unless the user saves.",
+  "UI notifies the user which fallback encoder is active.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: add encoder fallback remapping logic and unit test" },
+]
+draft_notes = "Round 5 #27: essential for USB-stick portable profiles moved across PCs."
+
+[[req]]
+id = "REQ-FUNC-044"
+title = "System tray / minimize-to-tray with Live/Rec tally icon and quick Stop/Mute menu"
+priority = "P2"
+status = "proposed"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["desktop"]
+paths = ["ass-desktop/src/ui/dock.cpp"]
+statement = "Provide an optional OS system-tray icon (minimize-to-tray for single-monitor setups) showing Live/Recording tally status and a quick context menu to show the window, mute audio, or stop active streams/recordings."
+acceptance_criteria = [
+  "Minimizing to tray keeps compositing/streaming active and updates the tray icon state for Idle, Live, and Recording.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement cross-OS SDL3 tray icon with Live/Rec tally and quick menu" },
+]
+draft_notes = "Round 5 #28: single-monitor streamer ergonomics."
+
+[[req]]
+id = "REQ-FUNC-045"
+title = "Rolling automatic profile backups & Restore UI (Setup panel + startup corruption modal)"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = ["ass-desktop/src/engine/base/profile_io.c", "ass-desktop/src/ui/profiles.cpp", "ass-desktop/src/ui/dock_modals.cpp"]
+statement = "Maintain rolling timestamped backups (backups/profile_<ts>.json) before destructive saves/deletes, expose a dedicated Restore Backup UI in Setup -> Profiles, and automatically open a startup recovery modal allowing backup restoration if the active profile.json is corrupted."
+acceptance_criteria = [
+  "Saving or deleting a profile writes a bounded rolling snapshot under backups/ before overwriting.",
+  "Setup -> Profiles provides a clear UI to inspect and restore any previous backup.",
+  "If profile.json fails parsing/validation on startup, a recovery modal lets the user restore a known-good backup instead of losing their setup.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement rolling profile backups, Setup restore UI, and startup corruption modal" },
+]
+draft_notes = "Round 5 #29: includes Setup restore UI and startup corruption recovery modal."
+
+[[req]]
+id = "REQ-FUNC-046"
+title = "Profile asset lifecycle, orphan cleanup & broken-link relocate UI"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["desktop"]
+paths = ["ass-desktop/src/engine/base/profile_assets.c", "ass-desktop/src/ui/sources.cpp", "ass-desktop/src/ui/profiles.cpp"]
+statement = "Track imported profile assets and external media references with dedicated UI for cleaning up orphaned/unreferenced assets (images, 9-slice packs) and flagging/relocating missing external file paths."
+acceptance_criteria = [
+  "Missing external media/image paths surface a clear broken-link warning with a 1-click Relocate file picker in the UI.",
+  "Setup provides an explicit UI to inspect and purge orphaned imported assets no longer referenced by any source or layer.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement broken-link detection/relocate UI and orphan asset cleanup" },
+]
+draft_notes = "Round 5 #30: broken-link relocate UX + orphan asset cleanup in Setup."
+
+[[req]]
+id = "REQ-FUNC-047"
+title = "Explicit mod ABI incompatibility UX & optional mod update check"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-RESILIENCE"]
+repos = ["desktop", "sdk"]
+paths = ["ass-desktop/src/engine/runtime/mod_loader.c", "ass-desktop/src/ui/mod_manager.cpp"]
+statement = "When a mod's ass_mod_get_abi_version() is incompatible with the host ASS version, Mod Manager surfaces a clear incompatibility badge and diagnostic message (expected vs found ABI) rather than silently failing to load, alongside optional opt-in mod update checking."
+acceptance_criteria = [
+  "Incompatible mods remain visible in Mod Manager with an explicit ABI-mismatch status and actionable message.",
+  "Any mod update check is strictly opt-in (no silent phone-home).",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: surface ABI-mismatch diagnostics in Mod Manager UI" },
+]
+draft_notes = "Round 5 #31: clear ABI-mismatch feedback in Mod Manager."
+
+[[req]]
+id = "REQ-FUNC-048"
+title = "Safe canvas resize with automatic versioned backup & 3-option layer adaptation modal"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["desktop"]
+paths = ["ass-desktop/src/ui/setup_streams_audio.cpp", "ass-desktop/src/engine/base/layer_layout.c"]
+statement = "Before changing a composition canvas size, ASS automatically creates a versioned profile backup (REQ-FUNC-045) and prompts the user with 3 explicit layer-adaptation choices: (1) do not adapt layers, (2) scale all layers proportionally (warning that 9-slice aspect and pixel-perfect alignment may not be preserved), or (3) smart partial adaptation (resize fullscreen layers to the new canvas; reposition non-fullscreen layers while preserving their exact distances to the 2 nearest canvas edges relative to each layer's center)."
+acceptance_criteria = [
+  "Changing canvas dimensions triggers an automatic rolling backup before modifying layer geometry.",
+  "All 3 adaptation modes (none, uniform scale with 9-slice/pixel-perfect warning, smart partial edge-anchored reposition + fullscreen resize) work deterministically and pass unit tests.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement 3-mode canvas resize solver, modal UI, and unit tests" },
+]
+draft_notes = "Added after confirming unified profile.json simplification."
+
+[[req]]
+id = "REQ-FUNC-049"
+title = "Configurable anti-stream-sniping Stream Delay buffer in ass-tx (shared with Replay Buffer design)"
+priority = "P2"
+status = "proposed"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["tx", "desktop"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-sdk/include/tx/ass_tx_protocol.h"]
+statement = "Low-priority configurable RAM stream delay (10-300 s) on RTMP/SRT sinks inside ass-tx (with cutoff preservation on reconnect), specified early so its encoded-packet ring shares architecture cleanly with the Replay Buffer (REQ-FUNC-032)."
+acceptance_criteria = [
+  "Stream delay reuses the same encoded AVPacket ring primitives as REQ-FUNC-032 without re-encoding.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: align Stream Delay packet ring design with REQ-FUNC-032 Replay Buffer" },
+]
+draft_notes = "Shared AVPacket ring architecture with REQ-FUNC-032 Replay Buffer."
+
+[[req]]
+id = "REQ-FUNC-050"
+title = "Internationalization (i18n/l10n), OS locale auto-detection, and Weblate catalog pipeline"
+priority = "P2"
+status = "partial"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-PORTABILITY"]
+repos = ["ass", "desktop", "tx"]
+paths = [
+  "ass/scripts/manage_lib/ass/l10n.py",
+  "ass/specs/i18n-and-l10n.md",
+]
+statement = "ASS, ass-companion-ui, native mods, and Shader-Only packages support .po/.mo localization catalogs preserving ImGui ##/### IDs, auto-detecting production-ready OS locales via SDL_GetPreferredLocales() when no user preference is persisted (falling back to English), and integrating with Weblate (l10n.ass-project.org)."
+acceptance_criteria = [
+  "l10n.py compiles .po -> .mo and rejects any translation that alters or drops ImGui ##/### widget IDs.",
+  "First-run startup selects a production-ready translation matching SDL_GetPreferredLocales() or falls back to English when unpersisted.",
+  "Native mods and Shader-Only filters/sources can ship optional l10n/<lang>.mo catalogs inside the unified package trunk.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py specs all --check" },
+]
+draft_notes = "Draft already has l10n.py; runtime locale auto-detection, mod/shader catalogs, and Weblate workflow specified in i18n-and-l10n.md."

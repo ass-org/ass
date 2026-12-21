@@ -1,0 +1,731 @@
+schema_version = 1
+domain = "technical"
+
+[[req]]
+id = "REQ-TECH-001"
+title = "2-DSO + thin-host architecture and one-way Engine <-> UI decoupling"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-MODDER", "ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/meson.build",
+  "ass-desktop/include/ass_ui_callbacks.h",
+  "ass-desktop/src/app/main.c",
+  "ass-desktop/src/launcher/main.c",
+]
+statement = "Per ADR-011, ass-launcher (ass-launcher.exe) is a minimal-dependency root supervisor (zero GPU/UI/FFmpeg/Flecs deps) that supervises all child processes (unified monotonic log timestamps & crash-safe flushing, loader-error reporting, auto-restart) and launches ass-desktop (thin GUI host + libass-engine C11 + libass-ui C++17 without libstdc++, coupled one-way via AssUiCallbacks)."
+acceptance_criteria = [
+  "libass-engine has zero C++ or Dear ImGui dependencies.",
+  "libass-ui links libass-engine without circular dependencies and registers via ass_ui_register().",
+  "ass_unit_tests links internal static archives directly to test hidden symbols.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/meson.build" },
+]
+draft_notes = "Implemented in draft (commit 95f4adc); legacy docs still mention libass-core."
+
+[[req]]
+id = "REQ-TECH-002"
+title = "Default hidden visibility, intra-DSO PLT elimination, and ImGui export filtering"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-MODDER", "ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/meson.build",
+  "ass-desktop/src/ui/ass_ui.map",
+  "ass-sdk/include/ass/ass_export.h",
+]
+statement = "All internal symbols compile with gnu_symbol_visibility=hidden to eliminate PLT indirection on hot calls (especially Dear ImGui C++), and ass_ui.map strictly whitelists Dear Bindings C exports."
+acceptance_criteria = [
+  "Zero C++ ImGui::* symbols or host lifecycle symbols (ImGui_NewFrame, ImGui_Render, cImGui_Impl*) are exported by libass-ui.",
+  "Only explicitly annotated ASS_ENGINE_API / ASS_UI_API / CIMGUI_API and Flecs symbols are visible.",
+]
+verifications = [
+  { kind = "static", target = "desktop", ref = "ass-desktop/src/ui/ass_ui.map" },
+]
+draft_notes = "Clean in libass-ui; SDK stub filtering must match (see REQ-TECH-007)."
+
+[[req]]
+id = "REQ-TECH-003"
+title = "Flecs 4.2 ECS as Single Source of Truth and runtime handle separation"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-MODDER", "ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/include/ass_components.h",
+  "ass-desktop/include/ass_engine_resources.h",
+  "ass-desktop/src/engine/runtime/world.c",
+]
+statement = "All persistent or inspectable state lives in ecs_world_t* (Single Source of Truth) with sanitizer-verified ctor/dtor/copy hooks, while non-serializable OS/runtime handles live in ass_engine_resources_t."
+acceptance_criteria = [
+  "No ad-hoc global arrays parallel to the ECS.",
+  "All pointer/handle-owning components implement ctor/dtor/copy verified by Flecs.ComponentCopyAndDtorHooks.",
+  "flecs.h stays strictly synchronized between ass-desktop and ass-sdk.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Key invariant for AI agents."
+
+[[req]]
+id = "REQ-TECH-004"
+title = "Canonical SDR color & 100% premultiplied alpha pipeline"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop"]
+paths = [
+  "ass/docs/dev-manual/modding/alpha-and-color-pipeline.md",
+  "ass-desktop/src/engine/renderer/screenshots.c",
+  "ass-desktop/src/ui/imgui_backend.cpp",
+]
+statement = "All internal render targets use R8G8B8A8_UNORM in premultiplied alpha (R*A, G*A, B*A, A) with Porter-Duff Source-Over blending, ingestion normalization, ass_ui_image_premul() in UI, and unpremultiplication on PNG export."
+acceptance_criteria = [
+  "No *_SRGB or RGBA16F targets in the internal compositor.",
+  "HLSL filters preserve premultiplied alpha (ass_premultiply / ass_unpremultiply).",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Covered by AlphaPipeline.PremultiplyUnpremultiplyRoundtrip."
+
+[[req]]
+id = "REQ-TECH-005"
+title = "Headless ass-tx isolation, dynamic FFmpeg loading, and strict CFR"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["tx", "ffmpeg"]
+paths = [
+  "ass-tx/src/tx/tx_libav.c",
+  "ass-tx/src/tx/encoder.c",
+  "ass-ffmpeg/scripts/common.sh",
+]
+statement = "The ass-tx daemon has zero SDL_GPU or windowing dependencies, dynamically loads FFmpeg via SDL_LoadObject across SONAMEs, and enforces strict CFR metadata (avg_frame_rate, r_frame_rate, pkt->duration >= 1)."
+acceptance_criteria = [
+  "ass-tx builds and runs without a display server or GUI context.",
+  "Produced MP4/MKV files report strict CFR in NLEs.",
+]
+verifications = [
+  { kind = "e2e", target = "desktop", ref = "ass-desktop/tests/e2e/test_stream_crash_survival.py" },
+  { kind = "e2e", target = "tx", ref = "ass-tx/tests/test_tx_sim.c" },
+]
+draft_notes = "Well verified in draft."
+
+[[req]]
+id = "REQ-TECH-006"
+title = "Pragmatic multi-OS GPU transport via forksdl (Linux zero-copy + Win/macOS staged/zero-copy)"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-PORTABILITY"]
+repos = ["sdl", "desktop", "tx"]
+paths = [
+  "ass-sdl/forksdl/include/forksdl/FSDL_gpu_ext.h",
+  "ass-tx/platform/linux/pw/vk_consumer.c",
+  "ass-tx/platform/windows/d3d12_consumer.c",
+  "ass-tx/platform/macos/metal_consumer.m",
+]
+statement = "GPU texture transport from ass to ass-tx uses forksdl external sharing (DMA-BUF+Timeline Semaphore on Linux, D3D12 Shared Heap+Fence on Windows, IOSurface+MTLSharedEvent on macOS). Zero-copy to the hardware encoder is mandatory on Linux; a clean CPU/staging fallback is tolerated on Windows/macOS as long as the 16 ms frame budget holds."
+acceptance_criteria = [
+  "Linux: DMA-BUF import to NVENC/VA-API with zero CPU readback.",
+  "Windows: shared D3D12 transport works reliably within budget (upgradable to direct GPU interop without breaking ABI).",
+  "macOS: real IOSurface + VideoToolbox implementation replaces the current stubs in metal_consumer.m and encoder.c.",
+]
+verifications = [
+  { kind = "unit", target = "sdl", ref = "ass-sdl/forksdl/tests/test_forksdl.c" },
+  { kind = "e2e", target = "desktop", ref = "ass-desktop/tests/e2e/test_stream_crash_survival.py" },
+]
+draft_notes = "Aligned with pragmatic hybrid policy: Linux is zero-copy, Windows uses D3D12 readback+sws_scale, macOS video is still stubbed."
+
+[[req]]
+id = "REQ-TECH-007"
+title = "ass-sdk ABI discipline: clean stub generation and decoupled versioning"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-MODDER"]
+values = ["VAL-ECOSYSTEM"]
+repos = ["sdk", "desktop"]
+paths = [
+  "ass-sdk/scripts/generate-sdk-stubs.py",
+  "ass-sdk/include/ass/ass_sdk.h",
+  "ass-sdk/include/ass/ass_version.h",
+  "ass-sdk/meson.build",
+]
+statement = "ass-sdk exports only the documented public ABI, generates stubs without leaking ASS_ENGINE_INTERNAL_API symbols, installs all required headers, and decouples ASS_SDK_ABI_VERSION from patch numbers."
+acceptance_criteria = [
+  "generate-sdk-stubs.py excludes all ASS_ENGINE_INTERNAL_API symbols (ass_renderer_*, ass_mod_manager_*, ass_mod_trust_*, ass_tx_client_*, etc.).",
+  "ass_ai_* symbols declared in ass_sdk.h are present in ass_engine_stub.c and ass-engine.def.",
+  "ass-sdk/meson.build installs ass_ui_labels.h and version.h; version.h matches VERSION.",
+  "ASS_SDK_ABI_VERSION does not break on every patch bump.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py lint all --abi" },
+]
+draft_notes = "Implemented in Plan 2A: zero internal leaks verified by manage.py lint all --abi."
+
+[[req]]
+id = "REQ-TECH-008"
+title = "Reusable SDK primitives for out-of-process mods and host services"
+priority = "P1"
+status = "partial"
+actors = ["ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-PERFORMANCE"]
+repos = ["sdk", "desktop", "mod-browser-source", "mod-projectm"]
+paths = [
+  "ass-sdk/include/ass/ass_mod_host_ipc.h",
+  "ass-sdk/include/ass/ass_sdk.h",
+  "ass-mod-browser-source/",
+  "ass-mod-projectm/",
+]
+statement = "ass-sdk must provide reusable primitives for out-of-process mods (generic IPC + FD/HANDLE passing, multi-OS GPU texture ring, data_dir/user_mods_dir paths, stereo PCM, mod secret store, documented ass.meta.str* types) to eliminate boilerplate duplication."
+acceptance_criteria = [
+  "ass_paths_get_dirs() exposes data_dir and user_mods_dir.",
+  "A shared IPC + GPU ring helper in ass-sdk replaces duplicated code in browser-source and projectm.",
+  "Mods reference write-only secret placeholders (${mod_secret}) fulfilled via ass-broker / ass-companion-ui (never passing raw secrets through ass-desktop).",
+  "ass_source_get_audio_channel_pcm() supports stereo output.",
+  "SDK exposes monotonic/PTS/wall-clock timing and permission-gated stream/recording start/stop hooks (enabling mods to implement features like Output Timer trivially without building them into core).",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "ass_mod_host_ipc.h (wire header, endpoint builder, 4-slot ring tracker) published and adopted by ass-mod-browser-source and ass-mod-projectm (verified by ModHostIpc.QuadSlotRingLeaseAndHeaderValidation); stereo PCM and timing/stream-control hooks remain."
+
+[[req]]
+id = "REQ-TECH-009"
+title = "Standalone unified cross-OS build for third-party mods"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-PORTABILITY"]
+repos = ["sdk", "mod-skel-source", "mod-browser-source", "mod-projectm", "mod-shader-hotreload"]
+paths = [
+  "ass-mod-skel-source/meta/targets.toml",
+  "ass-mod-skel-source/meson.build",
+  "ass-sdk/meson.build",
+]
+statement = "A mod developer must be able to build a mod on Linux, Windows, and macOS from a single build definition without maintaining 3 divergent project files or requiring a full sibling-repo checkout."
+acceptance_criteria = [
+  "A third-party mod compiles against an installed ass-sdk package (without ../ass-desktop/ or ../ass/manage.py).",
+  "Adding a source file does not require manually editing 3 separate build systems.",
+]
+verifications = [
+  { kind = "unit", target = "mod-skel-source", ref = "ass-mod-skel-source/meta/targets.toml" },
+]
+draft_notes = "Implemented in Plan 2C: all 4 ass-mod-* repos build Linux (Meson), macOS (Makefile/Xcode), and Windows (MSBuild) from a single meta/targets.toml."
+
+[[req]]
+id = "REQ-TECH-010"
+title = "Multi-mode path resolution and atomic asynchronous file writes"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-STREAMER"]
+values = ["VAL-PORTABILITY", "VAL-RESILIENCE"]
+repos = ["desktop", "tx"]
+paths = [
+  "ass-desktop/src/engine/runtime/paths.c",
+  "ass-tx/src/tx/tx_async_save.c",
+]
+statement = "ASS resolves runtime directories dynamically (Portable, FHS/Bundle, Dev) and persists critical configuration via temp-file + flush + atomic rename."
+acceptance_criteria = [
+  "Portable, FHS, and Dev path modes pass unit tests.",
+  "Asynchronous ass-tx.ini writes flush cleanly on shutdown.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Covered by Paths.*."
+
+[[req]]
+id = "REQ-TECH-011"
+title = "Python stdlib multi-repo orchestration and remote verification (SSH / containers)"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-AUTOMATION", "ACT-MODDER"]
+values = ["VAL-AUTOMATION", "VAL-PORTABILITY"]
+repos = ["ass"]
+paths = [
+  "ass/manage.py",
+  "ass/remote.py",
+  "ass/scripts/manage_lib/",
+  "ass/meta/manifest.repo.toml",
+]
+statement = "All build, test, lint, qa, docs, packaging, and remote/container orchestration uses Python 3.11+ stdlib only inside the ass repository, respecting the minimum supported toolchain floor (Bash 3.2+ with no Bash 4+ features and zero PowerShell .ps1 scripts, Git 2.20+, CMake 3.16+, Meson 1.0+, Xcode 16+ on macOS 15+, VS 2022+ on Windows 10+ x64, C11 gnu11 / C++17 gnu++17)."
+acceptance_criteria = [
+  "Zero third-party Python dependencies in ass/manage.py or ass/remote.py.",
+  "All shell scripts remain Bash 3.2+ compatible (macOS /bin/bash and Windows Git Bash); zero PowerShell (.ps1) scripts.",
+  "All new/updated orchestration modules pass manage.py lint ass --licenses.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py lint ass --licenses" },
+]
+draft_notes = "Core orchestration already in place."
+
+[[req]]
+id = "REQ-TECH-012"
+title = "IPC lifecycle hygiene and startup error handling in ass-tx"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE"]
+repos = ["tx", "sdk"]
+paths = [
+  "ass-tx/src/tx/main.c",
+  "ass-sdk/include/tx/ass_tx_protocol.h",
+  "ass-tx/include/tx_config.h",
+]
+statement = "ass-tx must exit cleanly if the IPC server fails to bind, avoid leaking a mutex during config parsing, and align protocol/config constants (e.g., MAX_AUDIO_TRACKS, ACK seq)."
+acceptance_criteria = [
+  "ass-tx exits with an explicit error if ass_tx_ipc_server_create() returns NULL.",
+  "tx_config_parse_memory() does not reinitialize an already-created mutex without destroying it.",
+  "ASS_TX_MAX_VIDEO_AUDIO_TRACKS and MAX_AUDIO_TRACKS match (8).",
+]
+verifications = [
+  { kind = "unit", target = "tx", ref = "ass-tx/tests/test_tx_stress.c" },
+]
+draft_notes = "Bugs spotted in ass-tx/src/tx/main.c:265-270,320 and ass_tx_protocol.h vs tx_config.h."
+
+[[req]]
+id = "REQ-TECH-013"
+title = "FFI-friendly pure C11 ass-sdk ABI for multi-language bindings & Flecs scripts"
+priority = "P1"
+status = "partial"
+actors = ["ACT-MODDER"]
+values = ["VAL-ECOSYSTEM"]
+repos = ["sdk", "desktop"]
+paths = ["ass-sdk/include/ass/ass_sdk.h"]
+statement = "ass-sdk exposes a pure C11 ABI (no C++ types, no opaque macro-only contracts) explicitly suitable for FFI bindings (Zig, Rust, scripting languages) alongside Flecs scripts."
+acceptance_criteria = [
+  "Every public SDK type and entrypoint is plain C11 with explicit struct layouts and function pointers.",
+  "No C++ symbols or stdlib types appear in ass-sdk public headers.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py lint --abi" },
+]
+draft_notes = "Core headers are already C11; formal FFI bindgen/smoke check to be added."
+
+[[req]]
+id = "REQ-TECH-014"
+title = "Composable Before/After/Replace mod hooks and targeted UI extension slots"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-MODDER"]
+values = ["VAL-ECOSYSTEM", "VAL-RESILIENCE"]
+repos = ["sdk", "desktop"]
+paths = [
+  "ass-sdk/include/ass/ass_ecs_traits.h",
+  "ass-desktop/src/engine/runtime/mod_hooks.c",
+  "ass-desktop/src/engine/base/layer_layout.c",
+]
+statement = "Instead of uncoordinated free-for-all ImGui injection or raw shared-state mutation, ASS follows ADR-010 (White-Box Read, Contract-Mediated Write): a 3-tier modding model with public Flecs traits (ass_ecs_traits.h), zero-boilerplate registration macros, deterministic Before/After/Replace hooks, and targeted UI extension slots."
+acceptance_criteria = [
+  "ass_ecs_traits.h documents all public Flecs traits/relationships mods may query; private host components remain internal.",
+  "SDK macros/helpers eliminate manual FLECS_META, ass.meta.str*, profile scoping, and Safe Mode upgrade boilerplate.",
+  "Before/After/Replace hooks enforce explicit priority ordering and clean fallback on mod unload/failure.",
+  "E2E multi-mod test verifies simultaneous mods (e.g., source + transform modifier + shader-hotreload) compose and hot-reload without interference.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Implemented in Plan 2B: ass_ecs_traits.h, ASS_SDK_DEFINE_SETTINGS, AssTransformDelta aggregation, Before/Replace/After hooks with auto-fallback on unload (ModHooks.*, ModTraits.*)."
+
+[[req]]
+id = "REQ-TECH-015"
+title = "Explicit shader pixel-format metadata & hybrid SDR/HDR render-graph negotiation"
+priority = "P1"
+status = "gap"
+actors = ["ACT-MODDER", "ACT-STREAMER"]
+values = ["VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/src/engine/renderer/filter_meta.c",
+  "ass-desktop/src/engine/renderer/shader_compiler.c",
+  "ass-desktop/src/engine/renderer/iterate.c",
+]
+statement = "Shader @meta annotations and the compositor render graph must explicitly declare supported (input_format, output_format) pairs and entrypoints—centralizing format negotiation (including NV12/MJPEG ingestion and intermediate ping-pong textures) to prepare future hybrid SDR/HDR compositing without implicit format assumptions."
+acceptance_criteria = [
+  "HLSL metadata supports per-(input_format, output_format) entrypoint selection for multi-pass filters.",
+  "A centralized render-graph solver selects optimal conversion/pass chains without scattering format assumptions across the renderer.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: design hybrid SDR/HDR shader metadata & render-graph format solver" },
+]
+draft_notes = "From ~/next architectural note on preparing HDR without breaking SDR."
+
+[[req]]
+id = "REQ-TECH-016"
+title = "Declarative TOML build targets and explicit FFmpeg dlopen path logging"
+priority = "P2"
+status = "implemented"
+actors = ["ACT-AUTOMATION", "ACT-MODDER"]
+values = ["VAL-AUTOMATION", "VAL-PORTABILITY"]
+repos = ["ass", "desktop", "tx"]
+paths = [
+  "ass-desktop/meta/targets.toml",
+  "ass-tx/meta/targets.toml",
+  "ass-tx/src/tx/tx_libav.c",
+]
+statement = "OS-independent vs OS-specific source lists in manage_hooks.py should be declared in TOML metadata rather than hardcoded in Python tables, and tx_libav.c must log the exact resolved filesystem path of dynamically loaded FFmpeg shared libraries."
+acceptance_criteria = [
+  "_darwin_targets and _win32_targets data moves to TOML.",
+  "tx_libav.c logs the actual loaded library path (verifying bundled vs system libav*).",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: log resolved dlopen/LoadLibrary path in tx_libav.c" },
+]
+draft_notes = "From ~/next: perf showed system ffmpeg being loaded instead of bundled."
+
+[[req]]
+id = "REQ-TECH-017"
+title = "OS context sensors in ass-sdk (active window, foreground process, idle time)"
+priority = "P2"
+status = "proposed"
+actors = ["ACT-MODDER", "ACT-AUTOMATION"]
+values = ["VAL-ECOSYSTEM", "VAL-PORTABILITY"]
+repos = ["sdk", "desktop"]
+paths = ["ass-sdk/include/ass/ass_sdk.h"]
+statement = "ass-sdk exposes cross-OS read-only context sensors (active window title, foreground process name, user input idle duration) so automation mods can implement Advanced-Scene-Switcher-style triggers portably."
+acceptance_criteria = [
+  "OS context queries return normalized UTF-8 strings and idle ms on Linux (X11/Wayland best-effort), Windows, and macOS without blocking the main thread.",
+]
+verifications = [
+  { kind = "manual", target = "sdk", ref = "TODO: design cross-OS window/idle sensor API in ass-sdk" },
+]
+draft_notes = "Identified from OBS Advanced Scene Switcher gap."
+
+[[req]]
+id = "REQ-TECH-018"
+title = "Shared UI/Mod action validation gate & mod access to UI automation/mouse API"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-MODDER", "ACT-AUTOMATION"]
+values = ["VAL-ECOSYSTEM", "VAL-RESILIENCE"]
+repos = ["desktop", "sdk"]
+paths = [
+  "ass-desktop/src/ui/ui_automation.cpp",
+  "ass-desktop/src/engine/runtime/timeline.c",
+  "ass-sdk/include/ass/ass_sdk.h",
+  "ass-desktop/src/ui/scenes.cpp",
+  "ass-desktop/src/ui/sources.cpp",
+  "ass-desktop/src/ui/setup_streams_audio.cpp",
+  "ass-desktop/src/ui/dock_vcb.cpp",
+  "ass-desktop/src/ui/scene_editor/gizmo_overlay.cpp",
+]
+statement = "UI interactions and mods share a single validated ProfileModel / ECS command layer (UI -> validate -> write ECS AND Mod -> API -> validate -> write ECS) with atomic Undo/Redo boundaries, strict ID/name uniqueness, cascading deletion cleanup, and mod access to UI automation/mouse APIs."
+acceptance_criteria = [
+  "Validation logic is centralized in a ProfileModel / ECS command layer (not duplicated in ImGui panels), enforcing unique IDs/names across scenes, sources, video streams, and audio sinks (eliminating SDL_GetTicks() and '%s Copy' collisions).",
+  "Deleting a video stream or audio sink cascades cleanup across AssLayerLayout and AssVideoStream::audio_tracks; VCB guide mutations call ecs_modified(); gizmo edits commit through Undo/Redo command boundaries.",
+  "Scene Duplicate and Delete operate on the selected edit_scn_idx, never active_scn_idx while live.",
+  "Mods can drive UI automation (animated/teleported cursor) or mutate ECS directly through validated APIs.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: centralize ProfileModel validation gate, cascade deletes, Undo/Redo, and expose timeline/mouse API in ass-sdk" },
+]
+draft_notes = "Fixes scenes.cpp:162,216, sources.cpp:378, setup_streams_audio.cpp:161,196,286,494, and dock_vcb.cpp:107."
+
+[[req]]
+id = "REQ-TECH-019"
+title = "Repeatable pre-release verification, packaging, docs, and release checklist"
+priority = "P1"
+status = "partial"
+actors = ["ACT-AUTOMATION", "ACT-MODDER"]
+values = ["VAL-AUTOMATION", "VAL-PORTABILITY", "VAL-SECURITY"]
+repos = ["ass", "desktop", "tx", "sdk", "www"]
+paths = ["ass/manage.py", "ass/remote.py", "ass/specs/release-and-community.md"]
+statement = "Release preparation (specs check, license/ABI lint, SPDX SBOM, multi-OS headless + Valgrind + GPU functional tests, Doxygen 0-warning build, static docs, sourceball/portable/distro packages, and ass-www showcase update) must be codified as a repeatable, documented runbook and automated manage.py/remote.py pipeline."
+acceptance_criteria = [
+  "Every release gate step in release-and-community.md maps to an executable manage.py or remote.py command.",
+  "Static documentation site and Doxygen API reference build cleanly from git sources with 0 project warnings.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py specs all --check" },
+  { kind = "manual", target = "ass", ref = "TODO: add manage.py release-check composite command & static docs CI" },
+]
+draft_notes = "Integrates documentation_ecosystem_plan.md and manage_remote_stress_test_plan.md."
+
+[[req]]
+id = "REQ-TECH-020"
+title = "GPU device-lost recovery (VK_ERROR_DEVICE_LOST / DXGI_ERROR_DEVICE_REMOVED) & display-hotplug rebuild"
+priority = "P0"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["desktop", "sdl"]
+paths = ["ass-desktop/src/engine/renderer/init.c", "ass-desktop/src/engine/renderer/resources.c"]
+statement = "Architect ass-desktop's GPU resource ownership cleanly (no organic untracked handles) so a GPU driver reset (VK_ERROR_DEVICE_LOST, Windows TDR DXGI_ERROR_DEVICE_REMOVED, iGPU/dGPU switch) or display hotplug triggers deterministic recreation of the FSDL_GPUDevice, pipelines, shaders, and render targets without crashing or leaking resources."
+acceptance_criteria = [
+  "All GPU objects are tracked by a centralized resource registry capable of full teardown and deterministic rebuild on device-lost without restarting ass-tx.",
+  "Display hotplug / unplug gracefully closes or migrates affected projectors and updates DPI scale.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: architect GPU resource registry with deterministic device-lost rebuild" },
+]
+draft_notes = "Round 4 #20: enforces clean GPU resource ownership from day 1."
+
+[[req]]
+id = "REQ-TECH-021"
+title = "Collision-free multi-instance resource allocation by root supervisor (no single-instance lock)"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER", "ACT-AUTOMATION"]
+values = ["VAL-PORTABILITY", "VAL-RESILIENCE"]
+repos = ["desktop", "tx", "ass"]
+paths = ["ass-desktop/src/app/cli.c", "ass-tx/src/tx/main.c"]
+statement = "ASS intentionally allows multiple side-by-side instances (no single-instance lock). The root supervisor ass-launcher (ADR-011) selects unoccupied socket/SHM names and distributes them to all children, while Flecs REST probes port 27750 and automatically tries subsequent ports (up to 16 attempts) when already occupied."
+acceptance_criteria = [
+  "Launching two portable/dev instances side-by-side never collides on ass-tx sockets, audio SHM names, or Flecs REST port.",
+  "Flecs REST bind retries up to 16 consecutive ports starting from the configured base port (default 27750) before failing/disabling REST.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement supervisor dynamic socket/SHM naming and 16-port REST fallback" },
+]
+draft_notes = "Round 4 #23: supports side-by-side portable/dev instances cleanly."
+
+[[req]]
+id = "REQ-TECH-022"
+title = "Explicit schema_version & deterministic config migration pipeline"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-RESILIENCE", "VAL-PORTABILITY"]
+repos = ["desktop", "tx", "sdk"]
+paths = ["ass-desktop/src/engine/base/profile_schema.c", "ass-desktop/src/engine/base/profile_io.c", "ass-tx/src/tx_config.c"]
+statement = "All persistent config formats (profile.json, ass-tx.ini, <mod>.json, trusted_mods.json) carry an explicit schema_version backed by a deterministic up-migration pipeline (paired with side-by-side duplication in REQ-FUNC-021) and emit a clear diagnostic error when opened by an older ASS version."
+acceptance_criteria = [
+  "Every persisted schema writes schema_version and validates it on load.",
+  "Older-schema configs migrate cleanly in unit tests; newer-schema configs fail cleanly with an explicit version-mismatch error instead of silent data loss.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: add schema_version and migration round-trip unit tests" },
+]
+draft_notes = "Round 4 #24: formalizes schema versioning & safe migrations."
+
+[[req]]
+id = "REQ-TECH-023"
+title = "Linux CPU software video encoder fallback (libx264) when hardware encoders are unavailable"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-AUTOMATION"]
+values = ["VAL-PORTABILITY", "VAL-RESILIENCE"]
+repos = ["tx", "ffmpeg"]
+paths = ["ass-tx/src/tx/encoder.c", "ass-ffmpeg/scripts/build-linux.sh"]
+statement = "On Linux systems where neither NVENC nor VA-API initializes (legacy GPUs, VMs, headless CI), ass-tx falls back cleanly (vkCmdCopyImageToBuffer -> sws_scale -> libx264) with a clear UI warning instead of failing encoding completely."
+acceptance_criteria = [
+  "Disabling/lacking NVENC and VA-API on Linux falls back cleanly to libx264 and produces valid CFR output.",
+  "UI surfaces an explicit warning when software encoding fallback is active.",
+]
+verifications = [
+  { kind = "manual", target = "tx", ref = "TODO: implement Linux CPU fallback in ass-tx/src/tx/encoder.c:315,559" },
+]
+draft_notes = "Round 4 #26: resolves explicit TODO in ass-tx/src/tx/encoder.c:315,559."
+
+[[req]]
+id = "REQ-TECH-024"
+title = "Portable C11/SDL3 coding hygiene, OS boundary isolation, and zero libstdc++ dependency"
+priority = "P0"
+status = "implemented"
+actors = ["ACT-MODDER", "ACT-AUTOMATION"]
+values = ["VAL-PORTABILITY", "VAL-PERFORMANCE"]
+repos = ["desktop", "tx", "sdk"]
+paths = [
+  "ass-desktop/src/",
+  "ass-desktop/platform/",
+  "ass-desktop/meson.build",
+  "ass-sdk/include/",
+]
+statement = "Application and SDK code in src/ and include/ must remain strictly OS-independent using SDL3 APIs and ass-sdk stb-style single-header utilities only: zero standard C library headers (<stdio.h>, <stdlib.h>, <string.h>, <stdarg.h>, <time.h>), #pragma once guards, forward-slash '/' path separators everywhere, homogeneous SDL3 sync primitives and ass_shm.h, OS-specific code isolated under platform/<OS>/ with inline symbol comments on native includes, and zero C++ STL or libstdc++ (GLIBCXX_*) symbol dependencies in any project binary."
+acceptance_criteria = [
+  "No <stdio.h>, <stdlib.h>, <string.h>, <stdarg.h>, or <time.h> includes in src/ or include/.",
+  "All C/C++ paths use forward slashes '/' on Linux, Windows, and macOS.",
+  "Every stb-style *_IMPLEMENTATION macro is immediately followed by the #include of its exact header.",
+  "OS-specific code lives strictly under platform/<OS>/ with inline comments listing every used symbol next to each native header include.",
+  "Project binaries (ass-desktop, libass-engine, libass-ui, ass-tx) have zero GLIBCXX_* dynamic symbol dependencies.",
+]
+verifications = [
+  { kind = "static", target = "desktop", ref = "ass-desktop/meson.build" },
+]
+draft_notes = "Migrated from ass-desktop/AGENTS.md into centralized specs."
+
+[[req]]
+id = "REQ-TECH-025"
+title = "World-scoped AssUiContext (zero file-scope statics/queries), split UI headers & safe frame start"
+priority = "P0"
+status = "partial"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-RESILIENCE", "VAL-ECOSYSTEM"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/ui/ui_internal.h",
+  "ass-desktop/src/ui/root.cpp",
+  "ass-desktop/src/ui/imgui_backend.cpp",
+  "ass-desktop/src/ui/changes.cpp",
+  "ass-desktop/src/ui/theme.h",
+  "ass-desktop/src/ui/notifications.hpp",
+  "ass-desktop/src/ui/ui_automation.h",
+]
+statement = "All transient UI state, fonts, notification queue, automation hooks, and cached Flecs queries live in a world-owned AssUiContext torn down via ecs_atfini (eliminating file-scope static ecs_query_t* UAF hazards and cross-profile state leaks), ui_internal.h is split by domain with uniform C/C++ seams, and ass_imgui_backend_begin_frame() guards ass_ui_root()."
+acceptance_criteria = [
+  "Zero file/function-scope static ecs_query_t* or static ecs_world_t* caches (fixes changes.cpp:56, sources.cpp:176, live_panels.cpp:482).",
+  "All transient UI statics (s_gizmo, s_view, s_notifs, s_cursor_hidden_by_ui_cap, g_ass_font_*, s_sel_ent, s_cam_devs, s_9slice_presets, s_vu_states, s_transform_clipboard) live in AssUiContext and reset/restore OS cursor on world teardown.",
+  "ui_internal.h is split into domain-scoped headers; notifications.hpp fixes missing \\return Doxygen tags on 4 non-void functions.",
+  "ass_imgui_backend_begin_frame() returns bool and ass_ui_root() returns early whenever no ImGui frame was begun.",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Plan 1B & Plan 6 completed world-scoped AssUiContext (Flecs dtor finalizing all cached UI queries) and notifications.hpp Doxygen \\return tags; remaining ui_internal.h domain split and ass_imgui_backend_begin_frame() bool guard are tracked in Plan 4."
+
+[[req]]
+id = "REQ-TECH-026"
+title = "Unbounded scratch containers & ordered Flecs queries (zero silent stack caps or O(N^2) sorts)"
+priority = "P0"
+status = "gap"
+actors = ["ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-PERFORMANCE"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/ui/changes.cpp",
+  "ass-desktop/src/ui/scenes.cpp",
+  "ass-desktop/src/ui/layers.cpp",
+  "ass-desktop/src/ui/sources.cpp",
+  "ass-desktop/src/ui/setup_streams_audio.cpp",
+  "ass-desktop/src/ui/scene_editor/gizmo_overlay.cpp",
+]
+statement = "UI panels and scene-editor helpers must use reusable scratch vectors fed by world-owned ordered Flecs queries instead of fixed stack arrays (16 scenes, 32 layers/sources/streams/filters, 64 AssUnsaved/wall tiles, 320 glue points, 1024 automation items) and per-frame O(N^2) bubble sorts."
+acceptance_criteria = [
+  "Zero silent truncation of user scenes, layers, sources, filters, or AssUnsaved entities.",
+  "Active scene visible layers are resolved once per frame into a reusable vector shared across hit-testing, glue collection, and rendering.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: replace fixed stack arrays and per-frame bubble sorts with scratch vectors + ordered queries" },
+]
+draft_notes = "Fixes silent data truncation across UI panels and O(N^2) per-frame sorts."
+
+[[req]]
+id = "REQ-TECH-027"
+title = "Strict CLI parsing, owned config strings, clean bootstrap sequence & percent-encoded URIs"
+priority = "P1"
+status = "implemented"
+actors = ["ACT-AUTOMATION", "ACT-STREAMER"]
+values = ["VAL-RESILIENCE", "VAL-AUTOMATION"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/app/cli.c",
+  "ass-desktop/src/app/main.c",
+  "ass-desktop/src/ui/dock.cpp",
+]
+statement = "CLI/env parsing must use strict end-pointer validation with explicit errors and copy environment strings into owned buffers in ass_host_config_t; main.c must run a single ordered bootstrap (parse CLI incl. --help -> resolve paths incl. --portable -> init logging/crash/supervisor); WIP banner APIs are gated out of 1.0; local file:/// URIs are percent-encoded."
+acceptance_criteria = [
+  "--rest-port, --fps, --timeline-mode, and --timeline-mouse reject invalid values explicitly via *endp == '\\0' checks.",
+  "rest_bind, present_mode, and tx_socket_path own their strings instead of holding borrowed SDL_GetEnvironmentVariable() pointers.",
+  "main.c resolves --portable and paths before initializing async logging and crash handlers; ass_ui_wip_banner is gated behind a dev flag.",
+  "dock.cpp percent-encodes spaces, '%', and '#' in local file:/// URIs before calling ass_open_url_async().",
+]
+verifications = [
+  { kind = "unit", target = "desktop", ref = "ass-desktop/tests/unit/test_unit.c" },
+]
+draft_notes = "Implemented in Plan 6, Plan 1A, and Plan 1B (commits 0d2bf0c, 98f34b0, 1f8872d)."
+
+[[req]]
+id = "REQ-TECH-028"
+title = "Pure-view UI panels, off-main-thread hardware/disk I/O, unified JSON & zero dead helpers"
+priority = "P1"
+status = "gap"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-PERFORMANCE", "VAL-ECOSYSTEM"]
+repos = ["desktop"]
+paths = [
+  "ass-desktop/src/ui/dock.cpp",
+  "ass-desktop/src/ui/sources.cpp",
+  "ass-desktop/src/ui/transform_panel.cpp",
+  "ass-desktop/src/ui/profiles.cpp",
+  "ass-desktop/src/ui/scene_editor/gizmo_overlay.cpp",
+  "ass-desktop/src/ui/scene_editor/compact_layout.h",
+]
+statement = "Break up 700-900-line UI god-functions into pure view renderers over read-only view-models, move synchronous V4L2/camera enumeration and 9-slice pack scanning off the render thread, use ass_json_min instead of ad-hoc JSON scanning, and remove dead/duplicated helpers."
+acceptance_criteria = [
+  "dock.cpp, sources.cpp, setup_streams_audio.cpp, transform_panel.cpp, and gizmo_overlay.cpp are decomposed into single-purpose view and controller units.",
+  "V4L2/camera enumeration and 9-slice preset scanning run asynchronously off the ImGui frame.",
+  "Dead ass_preview_layout_find_tile_at / AssPreviewTile::label, duplicated format_stream_caption, duplicated 2D transform math, and 3x duplicated GenSection tables + legacy wrapper are removed.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: decompose UI god-functions and remove dead/duplicated helpers" },
+]
+draft_notes = "Consolidated from Batch 5 audit items #14 and #15. Bonus evaluation criterion for ass-desktop internal UI API design: keeping Dear ImGui panels + scene_editor cleanly decoupled from native engine/OS I/O enables reusing them with a lightweight Flecs mock under WebAssembly (<emscripten.h>) for an interactive, navigable UIState + scene_editor demo (fixed image sources) on ass-project.org."
+
+[[req]]
+id = "REQ-TECH-029"
+title = "Unified directory trunk for native mods, Shader-Only filters, and Shader-Only sources"
+priority = "P1"
+status = "proposed"
+actors = ["ACT-MODDER", "ACT-STREAMER"]
+values = ["VAL-ECOSYSTEM", "VAL-PORTABILITY"]
+repos = ["ass", "desktop", "sdk", "mod-skel-source"]
+paths = [
+  "ass/scripts/manage_lib/ass/shaders.py",
+  "ass/scripts/manage_lib/ass/l10n.py",
+  "ass-desktop/src/engine/renderer/filter_meta.c",
+]
+statement = "Shader-Only filters, Shader-Only procedural sources, and compiled native mods share one standardized per-package directory trunk rather than single-file layouts, accommodating HLSL source, 3 precompiled bytecode variants (.spv, .dxil, .msl), auxiliary @texture assets, timeline/@clip scripts, and l10n (.po/.mo) catalogs under consistent filenames."
+acceptance_criteria = [
+  "Terminology across specs and docs uses 'Shader-Only' (never 'Code-Less') for HLSL packages without compiled C DSOs.",
+  "Each Shader-Only filter or Shader-Only source lives in its own subdirectory (<package_id>/) with standardized filenames (manifest/meta, shader.hlsl, compiled/{lin.spv,win.dxil,mac.msl}, timeline.txt, l10n/<lang>.{po,mo}, assets/).",
+  "Native mods share the same trunk layout, adding bin/ for the compiled DSO and optional companion host binary.",
+]
+verifications = [
+  { kind = "static", target = "ass", ref = "ass/manage.py specs all --check" },
+]
+draft_notes = "Replaces naive 1-filter-1-file assumption; aligns Shader-Only filters, Shader-Only sources, and native mods."
+
+[[req]]
+id = "REQ-TECH-030"
+title = "Date-named session logs, clean-exit retention, and runtime UI log-level toggle"
+priority = "P1"
+status = "partial"
+actors = ["ACT-STREAMER", "ACT-MODDER"]
+values = ["VAL-RESILIENCE", "VAL-AUTOMATION"]
+repos = ["ass", "desktop", "tx"]
+paths = [
+  "ass-desktop/src/app/main.c",
+  "ass-desktop/src/ui/dock.cpp",
+]
+statement = "Logs use launch date-time filenames (no size-based rotation), expose a runtime log-level toggle in the UI without restarting, and purge logs older than a configurable retention window (default 10 days) strictly on clean exit."
+acceptance_criteria = [
+  "Each session creates a log file named with launch date-time (no mid-session size rotation).",
+  "Old log cleanup runs only during clean exit (never during crash handling or startup after an unclean exit) and respects the configurable retention days (default 10).",
+  "Users can toggle log verbosity at runtime from the UI without restarting ASS.",
+]
+verifications = [
+  { kind = "manual", target = "desktop", ref = "TODO: implement clean-exit log retention and UI log-level toggle" },
+]
+draft_notes = "From /grill-me: protects crash diagnostics by never pruning old logs on unclean exit."
+
+[[req]]
+id = "REQ-TECH-031"
+title = "Automated THIRD_PARTY_NOTICES.txt and About dialog generation from upstream TOML metadata"
+priority = "P2"
+status = "gap"
+actors = ["ACT-AUTOMATION", "ACT-STREAMER"]
+values = ["VAL-AUTOMATION", "VAL-PORTABILITY"]
+repos = ["ass", "desktop"]
+paths = [
+  "ass/meta/manifest.repo.toml",
+  "ass/manage.py",
+]
+statement = "manage.py bundle automatically generates THIRD_PARTY_NOTICES.txt and structured attribution data for the About dialog (SDL3, Flecs, Dear ImGui, FFmpeg, Plus Jakarta Sans, Lucide, CEF, etc.) from upstream TOML manifests, including the canonical ass-project.org AGPLv3 source URL."
+acceptance_criteria = [
+  "manage.py bundle emits an up-to-date THIRD_PARTY_NOTICES.txt covering all bundled dependencies and versions.",
+  "ass-desktop About dialog renders the generated attributions and canonical ass-project.org source link.",
+]
+verifications = [
+  { kind = "manual", target = "ass", ref = "TODO: generate THIRD_PARTY_NOTICES.txt in manage.py bundle" },
+]
+draft_notes = "Reuses existing TOML dependency metadata in ass/meta/."
