@@ -217,7 +217,7 @@ def run_lint(context: AppContext) -> None:
                         for sub in ("src", "include", "platform", "mods")
                         if (d / sub).is_dir()
                         for p in (d / sub).rglob("*")
-                        if p.suffix.lower() in (".c", ".h", ".cpp", ".hpp")
+                        if p.suffix.lower() in (".c", ".h", ".cpp", ".hpp") and "third_party" not in p.parts
                     ]
                 if c_files:
                     run_cmd(d, ["clang-format", "--dry-run", "--Werror", *c_files])

@@ -251,7 +251,7 @@ def sync_workspace(
             f"mkdir -p {ws_q} && "
             f"for d in {dirs_q}; do "
             f"if [ -d \"$d\" ]; then /usr/bin/find \"$d\" -mindepth 1 -maxdepth 1 "
-            f"! -name 'build-win' ! -name 'download' ! -name '.git' -exec rm -rf {{}} +; fi; done",
+            f"! -name 'build-win' ! -name 'download' ! -name 'third_party' ! -name 'external' ! -name '.git' -exec rm -rf {{}} +; fi; done",
         )
         bash_exe = r'"C:\Program Files\Git\bin\bash.exe"'
         extract_cmd = f'{bash_exe} -c "tar -xzf - -C {host.workspace}"'
