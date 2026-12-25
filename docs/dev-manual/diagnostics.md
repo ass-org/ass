@@ -28,8 +28,6 @@ Run unit tests under Valgrind Memcheck for leak and undefined-access checks:
 ass/manage.py test desktop --valgrind
 ```
 
-All allocations and reallocations for Flecs are zero-initialized to keep memory semantics clean and avoid false positives (see [Flecs #2391](https://github.com/SanderMertens/flecs/issues/2391)).
-
 ## Static Analysis and QA Reports
 
 Run linters, formatting checks, Python ruff checks, ABI header checks, or license checks via `manage.py lint`:
@@ -59,10 +57,13 @@ In-application GPU frame capture is supported across platforms (RenderDoc on Lin
 ass-desktop --gpu-capture --gpu-capture-after 5 --max-frames 10
 ```
 
-- **Automated timeline script**:
+- **Automated timeline.txt script**:
 
 ```text
-0.500 gpu_capture capture_frame500
+0.100 some_action some_value
+0.200 some_action some_value
+[...]
+1.000 gpu_capture captured_frame_at_1sec
 ```
 
 Open the generated `.rdc` file in `qrenderdoc` (Linux and Windows) or `.gputrace` in Xcode Instruments (macOS).

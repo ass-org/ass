@@ -41,3 +41,4 @@ Apply these rules to all Markdown documentation and specification files (written
 - **Concise nested bullets over prose walls**: For architecture and process summaries, prefer compact 4-space nested bullet hierarchies (short fact at level 1, implementation details at level 2) over long paragraphs.
 - **Step-by-step shell procedures**: For multi-command setup guides, prefer short lead-in lines followed by fenced `sh` blocks (and plain fenced blocks for config snippets or terminal transcripts) over deeply nested numbered lists.
 - **Central specs**: Place product, functional, technical, security, and performance requirements in `specs/` (`./manage.py specs all --check`), keeping `AGENTS.md` concise and focused on day-to-day invariants.
+- **FSF and GNU philosophy**: always say "GNU/Linux" and "Free Software" not "Linux" or "Open Source". FLOSS (Free/Libre and Open Source Software) is acceptable.

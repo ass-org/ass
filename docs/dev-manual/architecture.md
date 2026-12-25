@@ -6,7 +6,7 @@ This page explains the architecture specified in [ADR Index](../specs/architectu
 
 All binaries except mods are always in the same `<ExecutableFolder>`.
 
-We target Windows 10+, MacOS 15+, various Linux distro, SteamOS and even USB sticks, that do have divergent needs and best pratices for paths.
+We target Windows 10+, MacOS 15+, various GNU/Linux distro, SteamOS and even USB sticks, that do have divergent needs and best pratices for paths.
 
 - **Portable Mode**: Isolates `assets/`, `mods/`, `config/`... under `<ExecutableFolder>/data/`.
 - **System FHS Mode**: Separates read-only system data from user-writable state via `SDL_GetPrefPath` conforming to each OS best-pratices (Filesystem Hierarchy Standard).
@@ -42,7 +42,7 @@ Mods can have a separated process producing video frames for example:
 - [ass-browser-host](#ass-browser-host): Out-of-process Chromium Embedded Framework daemon.
 - [ass-projectm-host](#ass-projectm-host): OpenGL WinAmp Milkdrop clone daemon for `ass-mod-projectm`.
 
-They publish rendered frames back to `ass-desktop` over a 4-slot exportable GPU ring (Linux Vulkan DMA-BUF, Windows D3D11/D3D12 Shared `HANDLE`, macOS Metal `IOSurface`). They may produce sound that should be directly routed to `ass-tx`.
+They publish rendered frames back to `ass-desktop` over a 4-slot exportable GPU ring (GNU/Linux Vulkan DMA-BUF, Windows D3D11/D3D12 Shared `HANDLE`, macOS Metal `IOSurface`). They may produce sound that should be directly routed to `ass-tx`.
 
 It it advised to do so in two cases:
 
@@ -51,7 +51,7 @@ It it advised to do so in two cases:
 
 ### Dynamic Shared Objects
 
-A **DSO** is a dynamically loaded chunk of compiled code, shipped as a library (`.so` on Linux, `.dll` on Windows, `.dylib` on macOS).
+A **DSO** is a dynamically loaded chunk of compiled code, shipped as a library (`.so` on GNU/Linux, `.dll` on Windows, `.dylib` on macOS).
 
 Loading is done either:
 
@@ -75,7 +75,7 @@ Loading is done either:
 ## ass-broker
 
 - Holds OAuth tokens, stream keys, and in-memory vault material
-    - `umask(0077)` on POSIX, `PR_SET_DUMPABLE=0` on Linux
+    - `umask(0077)` on POSIX, `PR_SET_DUMPABLE=0` on GNU/Linux
     - hardened Runtime without `get-task-allow` on macOS
 - Communicates exclusively over supervisor-inherited anonymous channels with zero inbound sockets
 - Handles authenticated outbound-only HTTPS ingest negotiation
@@ -96,18 +96,26 @@ Shows dialog to user when a prompt is needed or when `ass-tx` see an unexpected 
 
 ## ass-desktop
 
-- Main studio desktop application that runs on SDL3
-    - using `SDL_MAIN_USE_CALLBACKS` (`SDL_AppInit`, `SDL_AppEvent`, `SDL_AppIterate`, `SDL_AppQuit`)
+- Main studio desktop application that runs on SDL3 using `SDL_MAIN_USE_CALLBACKS`
+    - overview of high-level architecture in our `SDL_AppInit()`, `SDL_AppIterate()`
 - Native-code mods built against `ass-sdk` are loaded by `ass-desktop`
     - loaded from shadow copies to allow hot-reloading even on Windows
+- Manage data and behavior extensibility through an Entity Component System (ECS)
+    - embedded Flecs v4.2 (Meta reflection, Units, Metrics, Stats, REST API)
 - Implements the core UI in C++17 without using any libstdc++ types or features
-    - Embedded Dear ImGui v1.93.0-docking
+    - embedded Dear ImGui v1.93.0-docking, exposes Dear Bindings for mods (C API)
 - Does all video compositing with a rendering engine in C (`-std=gnu11`)
-    - `SDL_GPU` multi-backend rendering pipeline loading build-time precompiled native shaders
-    - live HLSL hot-reload is possible via `ass-mod-shader-hotreload`.
-- Embedded Flecs v4.2.0 ECS (Meta reflection, Units, Metrics, Stats, REST API on port 27750)
-- Built-in RenderDoc In-Application capture API (F11 / timeline / CLI)
-- Manages automated timeline execution (`timeline.c`) and monotonic fixed-grid frame pacing (`pacer.c`) with unconditional non-blocking swapchain acquisition (`FSDL_AcquireGPUSwapchainTexture`), a stream-first dynamic UI governor (degrading UI/preview down to a 15 FPS floor before live streams drop frames), and a 150 ms resize-storm shield.
+    - `SDL_GPU` multi-backend rendering pipeline, build-time precompiled native shaders
+    - live HLSL hot-reload is possible via `ass-mod-shader-hotreload`
+    - built-in RenderDoc In-Application capture API (F11 / timeline / CLI)
+- Manages automated timeline execution (`timeline.c`) for tests and demo video clips
+- Uses monotonic fixed-grid frame pacing (`pacer.c`) allowing `ass-tx` CFR video output
+    - implements a stream-first dynamic UI governor
+    - degrades UI/preview down to a 15 FPS floor before live streams drop frames
+    - features a 150 ms resize-storm shield
+    - uses an unconditional non-blocking `FSDL_AcquireGPUSwapchainTexture`
+
+TODO: update per-thread high-level view below once real code integration happens
 
 **Main / UI / Render Thread (`ass_main`)**:
 ```text
@@ -165,7 +173,7 @@ interactive_stdin_thread()
 
 ## ass-tx
 
-ass-tx is the headless encoder of our project, receives zero-copy `FSDL_GPUTexture` handles from `ass-desktop`, manage the entire audio workflows and uses ffmpeg libraries to encode contant-framerate (CFR) streams at constant or variable bit-rate (CBR or VBR) with GPU-accelerated backends: NVENC, VA-API, QSV, AMF, MediaFoundation, VideoToolbox.
+ass-tx is the headless encoder of our project, receives zero-copy `FSDL_GPUTexture` handles from `ass-desktop`, manage the entire audio workflows and uses ffmpeg libraries to encode Constant-FrameRate (CFR) streams at Constant or Variable BitRate (CBR or VBR) with GPU-accelerated backends: NVENC, VA-API, QSV, AMF, MediaFoundation, VideoToolbox.
 
 **Main / Control and Encode Loop**:
 ```text
