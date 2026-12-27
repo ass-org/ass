@@ -311,6 +311,23 @@ def sync_workspace(
     subprocess.run(cmd, check=True)
 
 
+def _dispatch_gui_runner(host: RemoteHost, payload_obj: dict[str, object], socket_timeout: int) -> None:
+    if not host.gui_runner_port:
+        raise RuntimeError(
+            f"Host '{host.name}' has no 'gui_runner_port' configured in meta/remote.toml."
+        )
+    payload = json.dumps(payload_obj)
+    remote_cmd = (
+        f"cd {shlex.quote(host.workspace)} && "
+        f"{shlex.quote(host.python)} ass/scripts/gui_runner.py --send "
+        f"--port {int(host.gui_runner_port)} --socket-timeout {int(socket_timeout)} "
+        "<<'__ASS_GUI_REQ__'\n"
+        f"{payload}\n"
+        "__ASS_GUI_REQ__"
+    )
+    _ssh_run(host, remote_cmd)
+
+
 def run_manage_via_gui_runner(
     host: RemoteHost,
     manage_args: list[str],
@@ -319,65 +336,21 @@ def run_manage_via_gui_runner(
     *,
     manage_verbose: bool = False,
 ) -> None:
-    if not host.gui_runner_port:
-        raise RuntimeError(
-            f"Host '{host.name}' has no 'gui_runner_port' configured in meta/remote.toml."
-        )
     if timeout_sec <= 0:
         raise ValueError("--timeout must be a positive integer when using --gui.")
 
     req_env = {"BUILD_TYPE": build_type}
     if manage_verbose:
         req_env["VERBOSE"] = "1"
-    payload = json.dumps({
-        "args": manage_args,
-        "timeout_sec": timeout_sec,
-        "env": req_env,
-    })
-    client_py = (
-        "import json, socket, sys; "
-        f"s = socket.create_connection(('127.0.0.1', {host.gui_runner_port}), timeout=10); "
-        f"s.settimeout({timeout_sec + 15}); "
-        f"s.sendall(({payload!r} + '\\n').encode('utf-8')); "
-        "buf = b''; "
-        "\nwhile not buf.endswith(b'\\n'):\n"
-        " c = s.recv(65536)\n"
-        " if not c: break\n"
-        " buf += c\n"
-        "s.close(); "
-        "r = json.loads(buf.decode('utf-8')); "
-        "sys.stdout.write(r.get('stdout', '')); "
-        "sys.stderr.write(r.get('stderr', '')); "
-        "sys.exit(int(r.get('rc', 1)))"
+    _dispatch_gui_runner(
+        host,
+        {"args": manage_args, "timeout_sec": timeout_sec, "env": req_env},
+        timeout_sec + 15,
     )
-    remote_cmd = f"{shlex.quote(host.python)} -c {shlex.quote(client_py)}"
-    _ssh_run(host, remote_cmd)
 
 
 def kill_via_gui_runner(host: RemoteHost) -> None:
-    if not host.gui_runner_port:
-        raise RuntimeError(
-            f"Host '{host.name}' has no 'gui_runner_port' configured in meta/remote.toml."
-        )
-    payload = json.dumps({"control": "kill"})
-    client_py = (
-        "import json, socket, sys; "
-        f"s = socket.create_connection(('127.0.0.1', {host.gui_runner_port}), timeout=10); "
-        "s.settimeout(15); "
-        f"s.sendall(({payload!r} + '\\n').encode('utf-8')); "
-        "buf = b''; "
-        "\nwhile not buf.endswith(b'\\n'):\n"
-        " c = s.recv(65536)\n"
-        " if not c: break\n"
-        " buf += c\n"
-        "s.close(); "
-        "r = json.loads(buf.decode('utf-8')); "
-        "sys.stdout.write(r.get('stdout', '')); "
-        "sys.stderr.write(r.get('stderr', '')); "
-        "sys.exit(int(r.get('rc', 1)))"
-    )
-    remote_cmd = f"{shlex.quote(host.python)} -c {shlex.quote(client_py)}"
-    _ssh_run(host, remote_cmd)
+    _dispatch_gui_runner(host, {"control": "kill"}, 15)
 
 
 def run_manage(
@@ -597,10 +570,6 @@ def main() -> None:
     p_clean.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
     p_clean.add_argument("--fetch", action="store_true", help="Fetch produced artifacts back to local artifacts/")
 
-    p_ft = sub.add_parser("functional-test", help="Run real-GPU functional test suite on a host and fetch report")
-    p_ft.add_argument("--no-fetch", action="store_true", help="Do not fetch report/screenshots back locally")
-    p_ft.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to run_functional_tests.py")
-
     sub.add_parser("fetch-artifacts", help="Fetch remote artifacts/ into local workspace artifacts/")
     p_fc = sub.add_parser("fetch-captures", help="Fetch conventional desktop data/captures/ into local artifacts/captures-<host>/")
     p_fc.add_argument("--build-type", default=None, help="Override BUILD_TYPE (Debug|RelWithDebInfo)")
@@ -703,12 +672,6 @@ def main() -> None:
                 fetch_artifacts(h)
 
         _execute_across_hosts(_resolve_hosts(cfg, args.host), _do_verify, args.parallel)
-        return
-
-    if args.command == "functional-test":
-        host = _resolve_hosts(cfg, args.host)[0]
-        extra = argv_extra
-        run_functional_tests(cfg, host, extra, fetch=not args.no_fetch)
         return
 
     if args.command == "fetch-artifacts":

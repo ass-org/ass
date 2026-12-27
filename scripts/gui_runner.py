@@ -17,7 +17,7 @@
 
 """
 Run this script inside an interactive graphical session (Windows desktop, Wayland, macOS)
-on a remote test machine so `ass/remote.py --gui --timeout <sec>` can execute `manage.py`
+on a remote test machine so `ass/remote.py <host> <action> --gui --timeout <sec>` can execute `manage.py`
 actions inside that graphical session without arbitrary shell execution.
 
 Security boundaries:
@@ -87,13 +87,16 @@ def _kill_pid_tree(pid: int) -> bool:
 
 
 def _kill_all_active() -> list[int]:
-    """Kill every currently tracked child process tree spawned by this runner."""
+    """Kill every currently tracked child process tree spawned by this runner, plus any orphaned ass* processes."""
     with _active_lock:
         pids = sorted(_active_pids)
     killed: list[int] = []
     for pid in pids:
         if _kill_pid_tree(pid):
             killed.append(pid)
+    if sys.platform == "win32":
+        for img in ("ass.exe", "ass-tx.exe", "ass-tx-ui.exe", "ass-browser-host.exe", "ass-projectm-host.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", img], capture_output=True, text=True, check=False)
     return killed
 
 
@@ -221,13 +224,40 @@ def serve(port: int, manage_py: Path, max_timeout: int) -> None:
             t.start()
 
 
+def send_request(port: int, socket_timeout: int) -> int:
+    """Read one JSON request from stdin, forward it to the local gui_runner daemon, and exit with its rc."""
+    raw = sys.stdin.read().strip()
+    if not raw:
+        sys.stderr.write("[gui_runner] Empty request on stdin.\n")
+        return 2
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    s.settimeout(socket_timeout)
+    s.sendall((raw + "\n").encode("utf-8"))
+    buf = b""
+    while not buf.endswith(b"\n"):
+        c = s.recv(65536)
+        if not c:
+            break
+        buf += c
+    s.close()
+    resp = json.loads(buf.decode("utf-8"))
+    sys.stdout.write(resp.get("stdout", ""))
+    sys.stderr.write(resp.get("stderr", ""))
+    return int(resp.get("rc", 1))
+
+
 def main() -> None:
     default_manage = Path(__file__).resolve().parent.parent / "manage.py"
     parser = argparse.ArgumentParser(description="Synchronous loopback manage.py runner for graphical sessions.")
     parser.add_argument("--port", type=int, default=19789, help="Loopback TCP port (default: 19789)")
     parser.add_argument("--manage-py", type=Path, default=default_manage, help="Path to ass/manage.py")
     parser.add_argument("--max-timeout", type=int, default=600, help="Maximum allowed timeout_sec per request (default: 600)")
+    parser.add_argument("--send", action="store_true", help="Client mode: read JSON request from stdin and send to daemon")
+    parser.add_argument("--socket-timeout", type=int, default=45, help="Client socket timeout in seconds (default: 45)")
     args = parser.parse_args()
+
+    if args.send:
+        raise SystemExit(send_request(args.port, args.socket_timeout))
 
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
     serve(args.port, args.manage_py.resolve(), args.max_timeout)
