@@ -23,8 +23,8 @@ jobs:
         with:
           path: ass
 
-      - name: install doxygen
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen
+      - name: install docs deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen graphviz mkdocs mkdocs-material
 
       - name: doctor
         working-directory: ass
