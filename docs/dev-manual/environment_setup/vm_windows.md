@@ -56,9 +56,12 @@ Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name
 git config --system core.longpaths true
 ```
 
-### Install Visual Studio 2022 Build Tools (MSVC C++ Workload)
+### Install Visual Studio 2022 Build Tools (MSVC C++ Workload and HLSL Tools)
+
+Install the C++ build tools workload and the **HLSL Tools** (`Microsoft.VisualStudio.Component.Graphics.Tools`) component:
+
 ```powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--passive --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.Graphics.Tools --includeRecommended"
 ```
 
 ### Configure OpenSSH Server with Git Bash as Default Shell

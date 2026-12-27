@@ -16,7 +16,7 @@ After "Everyone: get ass shell", you should run every command with a current dir
 
 For SDL3 or forksdl from source build (better to just use pre-builts), you need also: CMake 3.16+
 
-For macOS and Windows: you may prefer using the full IDE, but isn't required (10+ GB).
+For macOS and Windows: you may prefer using the full IDE, but isn't required (10+ GB). On Windows, ensure the Visual Studio C++ workload is installed and also select the **HLSL Tools** component.
 
 For GNU/Linux system packaging (`--dist=distro`): you need also a hand of headers/libs:
 

@@ -107,7 +107,7 @@ Shows dialog to user when a prompt is needed or when `ass-tx` see an unexpected 
 - Does all video compositing with a rendering engine in C (`-std=gnu11`)
     - `SDL_GPU` multi-backend rendering pipeline, build-time precompiled native shaders
     - live HLSL hot-reload is possible via `ass-mod-shader-hotreload`
-    - built-in RenderDoc In-Application capture API (F11 / timeline / CLI)
+    - built-in RenderDoc In-Application capture API (Shift+F12 / timeline / CLI)
 - Manages automated timeline execution (`timeline.c`) for tests and demo video clips
 - Uses monotonic fixed-grid frame pacing (`pacer.c`) allowing `ass-tx` CFR video output
     - implements a stream-first dynamic UI governor

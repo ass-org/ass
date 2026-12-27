@@ -18,7 +18,7 @@ The `ass-desktop` unit test suite covers:
 - Multi-mode path resolution (`Paths.PortableMode`, `Paths.DevModeAutoDetection`)
 - Scripted timeline parsing and stepping (`Timeline.LoadAndParseActions`, `Timeline.StepAndQuitTrigger`)
 - Flecs reflection and component lifecycle hooks (`Flecs.ModReflectionComponents`, `Flecs.ComponentCopyAndDtorHooks`)
-- Custom allocator zero-initialization and dev tracking (`Allocators.FlecsZeroSizeAndDevTracking`)
+- Custom allocator zero-size safety and dev tracking (`Allocators.FlecsZeroSizeAndDevTracking`)
 
 ## Valgrind and Memcheck (Linux)
 
