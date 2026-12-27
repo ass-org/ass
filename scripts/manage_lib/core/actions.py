@@ -66,16 +66,12 @@ def do_test(context: AppContext) -> None:
         run_cmd(context.paths.workspace_dir / dirname, ["meson", "test", "-C", str(bdir), "--wrap=valgrind", "-v"])
         return
     if getattr(context.options, "functional", False):
+        from ..builders.build_helpers import find_built_artifact
+
         desktop_dir = context.paths.workspace_dir / "ass-desktop"
         out_dir = context.paths.artifacts_dir / "functional"
         out_dir.mkdir(parents=True, exist_ok=True)
-        btype = context.options.build_type
-        if context.host.sys_platform == "win32":
-            ass_bin = desktop_dir / "build-win" / "out" / btype / "ass.exe"
-        elif context.host.sys_platform == "darwin":
-            ass_bin = desktop_dir / "build-mac" / btype / "ass"
-        else:
-            ass_bin = desktop_dir / "build-lin" / btype / "ass"
+        ass_bin = find_built_artifact(context, desktop_dir, "ass", kind="exe")
         run_cmd(
             desktop_dir,
             [sys.executable, "tests/functional/run_functional_tests.py", "--out-dir", str(out_dir), "--ass-bin", str(ass_bin)],

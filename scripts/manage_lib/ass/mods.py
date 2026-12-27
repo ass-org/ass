@@ -33,7 +33,7 @@ from ..builders.build_helpers import (
 )
 from ..core.model import AppContext, ProjectConfig
 from ..core.utils import run_cmd
-from .ass_runtime import prepare_ass_targets
+from .ass_runtime import generate_trusted_mods_manifest, prepare_ass_targets
 from .shaders import compile_shader_tree, stage_mod_shaders
 
 logger = logging.getLogger(__name__)
@@ -197,22 +197,26 @@ def sync_mod_to_desktop_install(context: AppContext, mod_install_dir: Path, mod_
     """Incrementally sync staged mod into install/ass-desktop and active desktop build dir for live dev reload."""
     if not mod_install_dir.is_dir():
         return
-    plat_build_sub = {
-        "linux": "build-lin",
-        "steamrt": "build-steamrt4",
-        "darwin": "build-mac",
-        "win32": "build-win",
-    }.get(context.host.sys_platform)
-    targets = [context.paths.installs_dir / "ass-desktop" / "data" / "mods"]
-    if plat_build_sub:
-        targets.append(context.paths.workspace_dir / "ass-desktop" / plat_build_sub / context.options.build_type / "data" / "mods")
-    for desktop_mods in targets:
+    desktop_dir = context.paths.workspace_dir / "ass-desktop"
+    targets = [
+        context.paths.installs_dir / "ass-desktop",
+        build_output_dir(context, desktop_dir),
+    ]
+    legacy_dirname = f"ass-{mod_id.replace('_', '-')}"
+    for desktop_root in targets:
+        desktop_mods = desktop_root / "data" / "mods"
         if not desktop_mods.is_dir():
             continue
+        legacy_dir = desktop_mods / legacy_dirname
+        if legacy_dir != (desktop_mods / mod_id) and legacy_dir.exists():
+            shutil.rmtree(legacy_dir)
         dst_root = desktop_mods / mod_id
         for src in mod_install_dir.rglob("*"):
             if src.is_dir() and not src.is_symlink():
                 continue
             rel = src.relative_to(mod_install_dir)
             _copy_if_changed(src, dst_root / rel)
+        trusted_manifest = desktop_root / "data" / "init" / "trusted_mods.json"
+        if trusted_manifest.parent.is_dir():
+            generate_trusted_mods_manifest(desktop_mods, trusted_manifest)
         logger.info(f"[{mod_id}] Synced live dev mod -> {dst_root}")

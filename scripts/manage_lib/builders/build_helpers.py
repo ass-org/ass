@@ -508,5 +508,9 @@ def copy_file_to(src: Path, dst_dir: Path) -> Path:
         s_st, d_st = src.stat(), dst.stat()
         if s_st.st_size == d_st.st_size and s_st.st_mtime_ns == d_st.st_mtime_ns:
             return dst
+    # Unlink before copying on macOS so Apple Silicon creates a fresh APFS vnode
+    # instead of corrupting the kernel's code-signature cache on in-place overwrite.
+    if (sys.platform == "darwin" and dst.exists()) or dst.is_symlink():
+        dst.unlink()
     shutil.copy2(src, dst)
     return dst
