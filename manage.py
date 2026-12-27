@@ -335,6 +335,25 @@ def main() -> None:
     p_debug.add_argument("extra_args", nargs=argparse.REMAINDER, help="Extra arguments forwarded to the target binary (after --)")
     p_debug.set_defaults(func=do_debug)
 
+    p_targets = action_subparsers.add_parser("targets", help="Print newline-separated source paths from meta/targets.toml for Meson")
+    p_targets.add_argument("toml_path", help="Path to meta/targets.toml")
+    p_targets.add_argument("target", help="Target name in [targets.<name>]")
+    p_targets.add_argument("platform", help="Platform key (linux, windows, macos)")
+    p_targets.add_argument("--third-party", action="store_true", help="Print third-party sources instead of first-party sources")
+    def _do_targets(ctx):
+        from manage_lib.core.toml_compat import tomllib
+        opts = ctx.options
+        with Path(opts.toml_path).open("rb") as f:
+            data = tomllib.load(f)
+        tgt = data["targets"][opts.target]
+        if opts.third_party:
+            items = [*tgt.get("third_party_sources", []), *tgt.get(f"{opts.platform}_third_party_sources", [])]
+        else:
+            items = [*tgt.get("sources", []), *tgt.get(f"{opts.platform}_sources", [])]
+        print("\n".join(items))
+        return 0
+    p_targets.set_defaults(func=_do_targets)
+
     options = parser.parse_args()
 
     if not options.verbose:
