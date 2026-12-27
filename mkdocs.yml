@@ -83,11 +83,8 @@ nav:
       - i18n and l10n: specs/i18n-and-l10n.md
       - Release and Community: specs/release-and-community.md
       - Roadmap: specs/roadmap.md
-      - Backlog: specs/backlog.md
-      - Gaps and Questions: specs/gaps-and-questions.md
       - AI Methodology: specs/ai-methodology.md
       - Architecture:
-          - ADR Index: specs/architecture/adr-index.md
           - Repository Topology: specs/architecture/repo-topology.md
           - State Machine: specs/architecture/state-machine.md
           - Data Model and Project Format: specs/architecture/data-model-and-project-format.md
@@ -95,8 +92,21 @@ nav:
           - IPC and SHM Contracts: specs/architecture/ipc-and-shm-contracts.md
           - Animation and Transition Model: specs/architecture/animation-and-transition-model.md
           - SDK Completeness Stress Test: specs/architecture/sdk-completeness-stress-test.md
-          - ADR-010 Composable Mod Ecosystem: specs/architecture/adr-010-composable-mod-ecosystem.md
-          - ADR-011 Supervisor Launcher: specs/architecture/adr-011-supervisor-launcher.md
+          - ADRs:
+              - ADR Index: specs/architecture/adr-index.md
+              - ADR-001 DSO Host and Mod ABI: specs/architecture/adr-001-dso-host-and-mod-abi.md
+              - ADR-002 Flecs ECS Single Source of Truth: specs/architecture/adr-002-flecs-ecs-single-source-of-truth.md
+              - ADR-003 Headless Transmitter and Recovery: specs/architecture/adr-003-headless-transmitter-and-recovery.md
+              - ADR-004 GPU Video Transport and CFR: specs/architecture/adr-004-pragmatic-gpu-video-transport-and-cfr.md
+              - ADR-005 Stream Secret Isolation: specs/architecture/adr-005-stream-secret-isolation.md
+              - ADR-006 Multi-Canvas and Shader-Only Filters: specs/architecture/adr-006-multi-canvas-shader-only-filters-and-scene-graph.md
+              - ADR-007 Portable Layout and Timeline: specs/architecture/adr-007-portable-layout-seeding-and-timeline-automation.md
+              - ADR-008 Source Mailbox and Capture Supervisor: specs/architecture/adr-008-source-mailbox-and-capture-supervisor.md
+              - ADR-009 Resilient Audio Pipeline: specs/architecture/adr-009-resilient-audio-pipeline.md
+              - ADR-010 Composable Mod Ecosystem: specs/architecture/adr-010-composable-mod-ecosystem.md
+              - ADR-011 Supervisor Launcher: specs/architecture/adr-011-supervisor-launcher.md
+              - ADR-012 Remote Helper Gateway: specs/architecture/adr-012-remote-helper-gateway.md
+              - ADR-013 ECS Demand and Render Graph: specs/architecture/adr-013-ecs-demand-and-render-graph.md
       - Requirements:
           - Functional (REQ-FUNC): specs/requirements/functional.md
           - Technical (REQ-TECH): specs/requirements/technical.md

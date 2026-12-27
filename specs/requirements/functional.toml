@@ -104,7 +104,7 @@ acceptance_criteria = [
 ]
 verifications = [
   { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t10_multistream_show_hide_preview.txt" },
-  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t05_build_profile_from_scratch.txt" },
+  { kind = "functional", target = "desktop", ref = "ass-desktop/tests/functional/timelines/t01_streamer_profile_from_scratch.txt" },
 ]
 draft_notes = "Implemented and covered by t05 and t10. Batch 5 audit: preview_panel.cpp:545,559-560,649-650."
 
