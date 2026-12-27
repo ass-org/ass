@@ -112,7 +112,7 @@ def _check_sdk_abi(ws: Path) -> int:
     meson_file = sdk_dir / "meson.build"
     if meson_file.is_file():
         mtxt = meson_file.read_text(encoding="utf-8", errors="ignore")
-        for req_hdr in ("ass_ui_labels.h", "meta/version.h"):
+        for req_hdr in ("ass_ui_labels.h", "ass_ecs_traits.h", "ass_mod_host_ipc.h"):
             if req_hdr not in mtxt:
                 errors.append(f"ass-sdk/meson.build: missing '{req_hdr}' in install_headers")
 
