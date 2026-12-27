@@ -12,7 +12,7 @@
 /packaging/linux/*/debian/*.substvars
 /packaging/linux/*/debian/*.debhelper
 /packaging/linux/*/debian/build/
-/wip
-__pycache__
+/wip/
+__pycache__/
 *.swp
 *~

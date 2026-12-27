@@ -7,24 +7,24 @@ ignore_dirs = [".git", "__pycache__", "artifacts", "build", "build-lin", "build-
 
 [projects.sdl]
 type = "lib"
-rev = "v0.5.6"
+rev = "v0.5.7"
 
 [projects.assets]
 type = "assets"
-rev = "v0.5.5"
+rev = "v0.5.7"
 ball_pattern = "/{rev}/ass-{project}-{rev}-{pkg_rev}"
 
 [projects.ffmpeg]
 type = "lib"
-rev = "v0.5.5"
+rev = "v0.5.7"
 
 [projects.sdk]
 type = "sdk"
-rev = "v0.5.6"
+rev = "v0.5.7"
 
 [projects.desktop]
 type = "app"
-rev = "v0.5.6"
+rev = "v0.5.7"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "sdl", kind = "binary" },
@@ -34,7 +34,7 @@ depends_on = [
 
 [projects.tx]
 type = "companion"
-rev = "v0.5.6"
+rev = "v0.5.7"
 depends_on = [
   { name = "sdk", kind = "headers" },
   { name = "sdl", kind = "binary" },
@@ -43,7 +43,7 @@ depends_on = [
 
 [projects.mod-skel-source]
 type = "mod"
-rev = "v0.5.6"
+rev = "v0.5.7"
 distributable = false
 depends_on = [
   { name = "sdk", kind = "binary" },
